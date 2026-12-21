@@ -3,14 +3,15 @@
 Оценку стоимости по веткам A/B и с/без RC‑пульта см. в `docs/budget_ru.md`.
 Сокращения и термины (ESC/BEC/PWM/IMU и т.п.): см. `docs/glossary_ru.md`.
 
-## Текущая база и привод
+## Основная машина и привод
 
 **HSP Flying Fish 1 (94123)**, 1:10, 4WD, в сборе со штатным коллекторным мотором. Для перехода на бесколлекторный привод есть Mini FSESC4.20 50 А. Заказан Hobbywing QuicRun 3650 G2 17.5T.
 
-Для [HSP 94123](hsp_94123.md) подбираем LiPo 3S 3000–3500 мА·ч под штатное крепление. Ветки A и B ниже относятся к исходному плану для Himoto SCT‑16.
+Для [HSP 94123](hsp_94123.md) подбираем LiPo 3S 3000–3500 мА·ч под штатное крепление.
 
----hi4192red/4399880474?do-waremd5=9jRAzA7SdRMQfoiYw52cAw&cpc=d2PGwzy0QTs0eLnRlKp0k5YCu2JHodVzFJDvJtshUWzSyDz3E9FKzWqRWc9gIULXX9EJ9Ku-0mvQsCTCCBzwqE-a6FjyS4PfsjEQ8zw1WU-FqmGO5HghkO4aplP4qdbhCmxXetVCLQqycN6o03nHXP_tLSTfOP2glbQ73t_oCvPUAJbjP6PtzyvAx9EZdLsM_MZD6JCx9hF2cmhA0Yc88aMXOZ_Ei1IVvZjbvcsvgHDewTubfOP7WxmSPsCnzZvbiXsTE30oPZ2PX6ct5WAkjK3DLf9791pMdJqhKAAkwv7LcDElOfELc6S0wxkUen63wrtSxWiKAo38hVIlcprRM84HQu9ao5TKsC9LjxYBM0hP5J5NaEfI0IHukClWKjyg9bwUETyJZKEokhHrUvGdfPVfDCgSMMCBr0cFhxl4T4GRgdt4k6KP_xjqOGhNoV-7&ogV=-9)
-- Целевой путь проекта: **ветка A** (оставляем штатные ESC/серво, ESP32‑S3 выдаёт PWM), но держим **ветку B** как plan‑B на случай "toy‑grade" платы без стандартных входов.
+## Резервная машина
+
+**[Himoto SCT‑16 (HI4192)](https://market.yandex.ru/card/radioupravlyayemyy-short-kors-trak-himoto-sct-16-4wd-rtr-masshtab-116-24g---hi4192red/4399880474)**, 1:16, 4WD. Для неё уже есть бесколлекторный мотор и аккумулятор. Ветки A и B ниже описывают исходный план подключения Himoto.
 
 ---
 
