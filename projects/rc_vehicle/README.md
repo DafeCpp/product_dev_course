@@ -2,8 +2,15 @@
 
 Проект про **управление RC‑моделью** (ретрофит): одна плата **ESP32‑S3 N16R8** делает всё сама: real‑time управление ESC и серво, чтение IMU и магнитометра, стабилизацию, Wi‑Fi (web‑пульт) и телеметрию. Отдельного микроконтроллера и UART‑моста нет.
 
-## Выбранная база (шасси)
-- **Himoto SCT‑16 4WD RTR 1:16 2.4G (HI4192|RED)** — [карточка на Яндекс Маркете](https://market.yandex.ru/card/radioupravlyayemyy-short-kors-trak-himoto-sct-16-4wd-rtr-masshtab-116-24g---hi4192red/4399880474?do-waremd5=9jRAzA7SdRMQfoiYw52cAw&cpc=d2PGwzy0QTs0eLnRlKp0k5YCu2JHodVzFJDvJtshUWzSyDz3E9FKzWqRWc9gIULXX9EJ9Ku-0mvQsCTCCBzwqE-a6FjyS4PfsjEQ8zw1WU-FqmGO5HghkO4aplP4qdbhCmxXetVCLQqycN6o03nHXP_tLSTfOP2glbQ73t_oCvPUAJbjP6PtzyvAx9EZdLsM_MZD6JCx9hF2cmhA0Yc88aMXOZ_Ei1IVvZjbvcsvgHDewTubfOP7WxmSPsCnzZvbiXsTE30oPZ2PX6ct5WAkjK3DLf9791pMdJqhKAAkwv7LcDElOfELc6S0wxkUen63wrtSxWiKAo38hVIlcprRM84HQu9ao5TKsC9LjxYBM0hP5J5NaEfI0IHukClWKjyg9bwUETyJZKEokhHrUvGdfPVfDCgSMMCBr0cFhxl4T4GRgdt4k6KP_xjqOGhNoV-7&ogV=-9)
+## Основная машина
+
+**HSP Flying Fish 1 (94123)**, 1:10, 4WD, в сборе со штатным коллекторным мотором. Для перехода на бесколлекторный привод есть Mini FSESC4.20 50 А. Заказан Hobbywing QuicRun 3650 G2 17.5T.
+
+[Комплектация HSP, подбор аккумулятора и проверки перед запуском](docs/hsp_94123.md)
+
+## Резервная машина
+
+**Himoto SCT‑16 (HI4192), 1:16, 4WD**. Для неё уже есть бесколлекторный мотор и аккумулятор.
 
 ## Архитектура
 

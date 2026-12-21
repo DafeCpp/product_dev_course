@@ -3,10 +3,15 @@
 Оценку стоимости по веткам A/B и с/без RC‑пульта см. в `docs/budget_ru.md`.
 Сокращения и термины (ESC/BEC/PWM/IMU и т.п.): см. `docs/glossary_ru.md`.
 
-## Зафиксированная база (шасси)
+## Основная машина и привод
 
-- **Himoto SCT‑16 4WD RTR 1:16 2.4G (HI4192|RED)** — [карточка на Яндекс Маркете](https://market.yandex.ru/card/radioupravlyayemyy-short-kors-trak-himoto-sct-16-4wd-rtr-masshtab-116-24g---hi4192red/4399880474?do-waremd5=9jRAzA7SdRMQfoiYw52cAw&cpc=d2PGwzy0QTs0eLnRlKp0k5YCu2JHodVzFJDvJtshUWzSyDz3E9FKzWqRWc9gIULXX9EJ9Ku-0mvQsCTCCBzwqE-a6FjyS4PfsjEQ8zw1WU-FqmGO5HghkO4aplP4qdbhCmxXetVCLQqycN6o03nHXP_tLSTfOP2glbQ73t_oCvPUAJbjP6PtzyvAx9EZdLsM_MZD6JCx9hF2cmhA0Yc88aMXOZ_Ei1IVvZjbvcsvgHDewTubfOP7WxmSPsCnzZvbiXsTE30oPZ2PX6ct5WAkjK3DLf9791pMdJqhKAAkwv7LcDElOfELc6S0wxkUen63wrtSxWiKAo38hVIlcprRM84HQu9ao5TKsC9LjxYBM0hP5J5NaEfI0IHukClWKjyg9bwUETyJZKEokhHrUvGdfPVfDCgSMMCBr0cFhxl4T4GRgdt4k6KP_xjqOGhNoV-7&ogV=-9)
-- Целевой путь проекта: **ветка A** (оставляем штатные ESC/серво, ESP32‑S3 выдаёт PWM), но держим **ветку B** как plan‑B на случай "toy‑grade" платы без стандартных входов.
+**HSP Flying Fish 1 (94123)**, 1:10, 4WD, в сборе со штатным коллекторным мотором. Для перехода на бесколлекторный привод есть Mini FSESC4.20 50 А. Заказан Hobbywing QuicRun 3650 G2 17.5T.
+
+Для [HSP 94123](hsp_94123.md) подбираем LiPo 3S 3000–3500 мА·ч под штатное крепление.
+
+## Резервная машина
+
+**[Himoto SCT‑16 (HI4192)](https://market.yandex.ru/card/radioupravlyayemyy-short-kors-trak-himoto-sct-16-4wd-rtr-masshtab-116-24g---hi4192red/4399880474)**, 1:16, 4WD. Для неё уже есть бесколлекторный мотор и аккумулятор. Ветки A и B ниже описывают исходный план подключения Himoto.
 
 ---
 
@@ -76,7 +81,7 @@
 
 - ✅ **BEC ReadyToSky 2–6S, 5V/12V, 3A (переключаемый)**
   - [Яндекс Маркет](https://market.yandex.ru/card/bec-readytosky-2-6s-5v-i-12v-3a-pereklyuchayemyy-aiii-e-038/103564674296?do-waremd5=-uOt7eNlVIwYfqRLfrdeAQ&cpc=KL4AfZnl5XrB9mZXLprEXZFNgJvQa9dL6w5N6rJzzKVYwwfDmEKVSwzbSTU9CE8mnLwcIr5LNETqdMMlYa3tTVj5lRBx764Zsy3BZj2QYBMf4Dep_pkUPQLpdNj5gR_q-lr9LYpMEZMp-1_qa-hM59pmjG0nUqZMqAAvb3B3eTUeviBUkXDY6O0qV6BPjhwGWEW-yjWu-0FBB2VFvFzad7_5pbNClQ9YfzXJA5AY4xxEjAZIDUgb1yEoerMku3Z6Ighc79j6y95zUun3zvIKIvzVUWV6GWuZVnnHSkeqnoKOM55LUfTqewZi7iNkAYMz8AtYUOtuyDIR2HoY5ENgmE9kozp8BsCWdZgozJN3jpQLKTWYRS2I85pZ-SKg-HuE8j1tKFb_L8Ox3XqAfZifWFmAicQgE-msb6btiFc7YcjQEL11zCIfmA%2C%2C&ogV=-10)
-  - Назначение: питание ESP32‑S3 + серво от батареи 2S
+  - Назначение: питание ESP32‑S3 + серво от батареи 2S на Himoto или 3S на HSP. Перед подключением выставить и проверить выход 5 В
   - ⚠️ Важно: выставлять режим **5V** (12V не нужен)
 
 ---
@@ -159,7 +164,7 @@
 
 ### О ветках A и B
 
-**Ветка A** (текущий план): остаётся штатный ESC и серва, ESP32‑S3 выдаёт на них PWM.
+**Ветка A** (Himoto): остаётся штатный ESC и серва, ESP32‑S3 выдаёт на них PWM.
 
 - Требование: штатный ESC/серво должны принимать **обычный PWM**, как от RC‑приёмника
 - Практический критерий: у приёмника/платы есть **стандартные 3‑pin разъёмы** (`CH1/CH2` или `STR/THR`)
