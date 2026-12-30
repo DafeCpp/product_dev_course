@@ -12,6 +12,11 @@
 
 ## ✅ УЖЕ КУПЛЕНО
 
+### Бесколлекторный привод Himoto SCT-16
+
+- Surpass Hobby KK 2445 Sensorless 3000KV, маркировка `S26I03 R1676-3000`.
+- Flipsky Mini FSESC 4.20. [Конфигурация и испытания на LiPo 3S](himoto_foc_bench.md).
+
 ### Контроллеры
 
 - ✅ **ESP32‑S3 Zero mini** — основной контроллер для Wi‑Fi + PWM + IMU

@@ -43,6 +43,8 @@ CLI/агент для отправки телеметрии в Experiment Servic
 ## Документация
 
 Актуальные документы:
+- [Привод Himoto SCT-16](docs/himoto_foc_bench.md) — калибровка Surpass Hobby 2445 3000KV, настройки Mini FSESC 4.20 и стендовые испытания на 3S.
+- [Профили мотора и ESC](docs/motor_profiles.md) — управление газом и телеметрия ESP32-S3.
 - `firmware/README.md` — сборка прошивки, стандарты кода, pre‑commit.
 - `firmware/esp32_s3/README.md` — прошивка ESP32‑S3: конфигурация пинов, подключение, логика управления.
 - `docs/wiring_diagram.md` — **схема подключения компонентов** (ESP32‑S3, IMU, ESC, серво, RC‑приёмник); актуален раздел про ESP32‑S3, раздел ESP32‑C3 + RP2040 в нём legacy. `docs/wiring_diagram.drawio` — визуальная схема для draw.io.
