@@ -53,7 +53,12 @@ class ClosedLoopSim:
                  madgwick_beta: float | None = None,
                  lpf_cutoff_hz: float | None = None,
                  com_offset: tuple[float, float] | None = None,
-                 start_com_calib_at_ms: int | None = None):
+                 start_com_calib_at_ms: int | None = None,
+                 *, physics_dt_us: int | None = None):
+        if physics_dt_us is not None and (
+                type(physics_dt_us) is not int or physics_dt_us <= 0):
+            raise ValueError("physics_dt_us должен быть целым числом > 0")
+        self._physics_dt_us = physics_dt_us
         self.p = (params if params is not None
                   else get_profile(DEFAULT_CLOSED_LOOP_PROFILE))
         self.model = VehicleModel(self.p, dynamic=dynamic, slope_deg=slope_deg,
@@ -124,6 +129,15 @@ class ClosedLoopSim:
 
         Возвращает выход прошивки (dict по колонкам sim_host).
         """
+        # Проверяем до изменения состояния датчиков и отправки кадра в sim_host.
+        if type(dt_ms) is not int or not 0 < dt_ms <= 0xFFFFFFFF:
+            raise ValueError("dt_ms должен быть положительным uint32")
+        tick_us = dt_ms * 1000
+        step_us = self._physics_dt_us if self._physics_dt_us is not None else tick_us
+        physics_substeps, remainder = divmod(tick_us, step_us)
+        if remainder:
+            raise ValueError("Период управления должен быть кратен physics_dt_us")
+
         frame = make_frame(self.last_out, self.model.state.psi, self.p,
                            dt_ms=dt_ms, rc_throttle=rc_throttle,
                            rc_steering=rc_steering, with_mag=with_mag,
@@ -138,8 +152,9 @@ class ClosedLoopSim:
             raise RuntimeError("sim_host закрылся неожиданно")
         row = {h: float(v) for h, v in zip(self.header, line.strip().split(","))}
         # Модель интегрирует ПРИМЕНЁННЫЙ выход прошивки → состояние следующего тика.
-        self.last_out = self.model.step(dt_ms / 1000.0, row["throttle"],
-                                        row["steering"])
+        dt = step_us / 1_000_000
+        for _ in range(physics_substeps):
+            self.last_out = self.model.step(dt, row["throttle"], row["steering"])
         return row
 
     def set_slope(self, slope_deg: float) -> None:
