@@ -129,8 +129,12 @@ class VehicleModel:
             lat_accel = self._step_kinematic(dt, delta, long_accel)
 
         s.psi += s.r * dt
-        s.x += s.v * math.cos(s.psi) * dt
-        s.y += s.v * math.sin(s.psi) * dt
+
+        # Поворачиваем скорость из осей кузова (вперёд, влево) в мировые оси.
+        cos_psi = math.cos(s.psi)
+        sin_psi = math.sin(s.psi)
+        s.x += (s.v * cos_psi - s.vy * sin_psi) * dt
+        s.y += (s.v * sin_psi + s.vy * cos_psi) * dt
 
         return StepOutput(
             long_accel=long_accel,
