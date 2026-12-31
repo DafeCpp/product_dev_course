@@ -3,8 +3,8 @@
 Замыкает контур через interactive-режим sim_host (FW-S2.1):
   сценарий задаёт RC-команду → sim_host (реальная прошивка) считает applied PWM
   → физ-модель (FW-S2.4) интегрирует шаг → синтезирует сырые сенсоры → обратно.
-Детерминированный прогон на фиксированном шаге (по умолчанию 2 мс = 500 Гц),
-полный тракт прошивки в контуре (калибровка/Madgwick/EKF).
+По умолчанию физика работает на 2000 Гц, прошивка — на 500 Гц.
+Полный тракт прошивки в контуре (калибровка/Madgwick/EKF).
 """
 
 import math
@@ -54,7 +54,7 @@ class ClosedLoopSim:
                  lpf_cutoff_hz: float | None = None,
                  com_offset: tuple[float, float] | None = None,
                  start_com_calib_at_ms: int | None = None,
-                 *, physics_dt_us: int | None = None):
+                 *, physics_dt_us: int | None = 500):
         if physics_dt_us is not None and (
                 type(physics_dt_us) is not int or physics_dt_us <= 0):
             raise ValueError("physics_dt_us должен быть целым числом > 0")

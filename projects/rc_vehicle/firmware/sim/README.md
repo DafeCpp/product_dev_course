@@ -131,15 +131,24 @@ Kids Mode, пропадание приёмника, импульсы вне ок
 
 ```python
 from simlib import ClosedLoopSim, find_sim_host
-with ClosedLoopSim(find_sim_host()) as sim:
-    rows = sim.run(600, rc_throttle=0.4, rc_steering=0.5)  # step-руль
-    print(sim.model.state.psi)  # машина повернула
+
+host = find_sim_host()
+with ClosedLoopSim(host) as sim:  # физика 2000 Гц, прошивка 500 Гц
+    sim.wait_boot_calibration()
+    rows = sim.run(500, rc_throttle=0.4, rc_steering=0.5)
+
+with ClosedLoopSim(host, physics_dt_us=None) as sim:  # прежние 500/500 Гц
+    sim.wait_boot_calibration()
+    rows = sim.run(500, rc_throttle=0.4, rc_steering=0.5)
 ```
 
-По умолчанию модель делает один шаг за тик прошивки. Для фиксированного
-шага физики задайте `ClosedLoopSim(find_sim_host(), physics_dt_us=500)`.
-Тогда `sim.step(dt_ms=2)` выполнит 4 подшага по 0,5 мс, а
-`sim.step(dt_ms=10)` — 20. На каждом тике прошивка вызывается один раз.
+По умолчанию `physics_dt_us=500`. За тик прошивки (`dt_ms=2`) модель
+выполняет 4 подшага по 0,5 мс, при `dt_ms=10` — 20 подшагов.
+С `physics_dt_us=None` модель делает ровно один шаг за тик любой длительности.
+В обоих примерах калибровка занимает 1000 тиков (2 с), затем за секунду
+модельного времени `run` возвращает 500 кадров.
+
+На каждом тике прошивка вызывается один раз.
 На всех подшагах действуют одни и те же выходы прошивки. Следующий кадр
 датчиков формируется по результату последнего подшага.
 

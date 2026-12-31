@@ -1,4 +1,4 @@
-"""LOS-585. Реальная модель и управляемые ответы sim_host."""
+"""LOS-585, LOS-589. Реальная модель и управляемые ответы sim_host."""
 
 from io import StringIO
 from unittest.mock import Mock, call
@@ -12,9 +12,28 @@ from simlib.vehicle_model import VehicleModel
 @pytest.fixture
 def host(monkeypatch):
     process = Mock(stdin=StringIO(), stdout=StringIO(
-        "throttle,steering\n" + "0.4,-0.2\n0.1,0.3\n" * 100))
+        "throttle,steering\n" + "0.4,-0.2\n0.1,0.3\n" * 750))
     monkeypatch.setattr("simlib.closed_loop.subprocess.Popen", Mock(return_value=process))
     return process
+
+
+@pytest.mark.parametrize("options, steps_per_second", [
+    ({}, 2000),
+    ({"physics_dt_us": None}, 500),
+])
+def test_default_tick_and_boot_duration(host, options, steps_per_second):
+    with ClosedLoopSim("sim_host", **options) as sim:
+        sim.model.step = Mock(wraps=sim.model.step)
+        assert len(sim.wait_boot_calibration()) == 1000
+        assert sim.model.step.call_count == 2 * steps_per_second
+
+        sim.model.step.reset_mock()
+        assert len(sim.run(500)) == 500
+        assert sim.model.step.call_count == steps_per_second
+        assert all(c.args[0] == 1 / steps_per_second
+                   for c in sim.model.step.call_args_list)
+        frames = host.stdin.getvalue().splitlines()
+        assert [f.split(",")[0] for f in frames] == ["2"] * 1500
 
 
 def test_applied_commands_and_clock(host):
