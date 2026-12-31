@@ -10,9 +10,10 @@ from dataclasses import dataclass
 
 from .sim_params import SimParams
 
-# Ниже этой скорости динамическая модель велосипеда вырождается (деление на v) —
-# используем кинематику.
-_DYNAMIC_MIN_SPEED = 0.3  # м/с
+# Границы чистых веток. Между ними плавно включаем боковую динамику.
+_KINEMATIC_MAX_SPEED = 0.2  # м/с
+_DYNAMIC_MIN_SPEED = 0.5  # м/с
+_RELAX_TAU = 0.01  # с, время релаксации в середине полосы
 
 # Во сколько раз быстрее корпуса раскручиваются сорвавшиеся колёса при той же
 # лишней тяге: инерция колёс и трансмиссии мала относительно массы машины
@@ -125,6 +126,8 @@ class VehicleModel:
         # используем там устойчивую кинематику.
         if self.dynamic and s.v >= _DYNAMIC_MIN_SPEED:
             lat_accel = self._step_dynamic(dt, delta, long_accel)
+        elif self.dynamic and s.v > _KINEMATIC_MAX_SPEED and dt > 0.0:
+            lat_accel = self._step_transition(dt, delta, long_accel)
         else:
             lat_accel = self._step_kinematic(dt, delta, long_accel)
 
@@ -234,20 +237,70 @@ class VehicleModel:
 
     def _step_kinematic(self, dt: float, delta: float,
                         drive_accel: float = 0.0) -> float:
-        p = self.p
         s = self.state
-        s.r = s.v * math.tan(delta) / p.wheelbase_L
+        s.r = self._kinematic_rate(delta, drive_accel)
         s.vy = 0.0
-        lat_accel = s.v * s.r  # центростремительное ускорение
+        # Кинематика не сносит корпус вбок: шины держат и тяжесть склона.
+        return s.v * s.r - self._bank_accel()
+
+    def _kinematic_rate(self, delta: float, drive_accel: float) -> float:
+        p = self.p
+        v = self.state.v
+        r = v * math.tan(delta) / p.wheelbase_L
+        lat_accel = v * r
         if p.tire_mu > 0.0:
             # Предел сцепления (LOS-370): сверх суммарной боковой силы осей
             # машина не поворачивает круче — снос (недостаточная поворачиваемость).
             cap = sum(self._lateral_capacity(drive_accel)) / p.mass
             if abs(lat_accel) > cap:
-                s.r *= cap / abs(lat_accel)
-                lat_accel = s.v * s.r
-        # Кинематика не сносит корпус вбок: шины держат и тяжесть склона.
-        return lat_accel - self._bank_accel()
+                r *= cap / abs(lat_accel)
+        return r
+
+    def _step_transition(self, dt: float, delta: float, drive_accel: float) -> float:
+        """Неявная релаксация к кинематике при малой скорости (LOS-580)."""
+        s = self.state
+        vy0, r0 = s.vy, s.r
+        width = _DYNAMIC_MIN_SPEED - _KINEMATIC_MAX_SPEED
+        u = (s.v - _KINEMATIC_MAX_SPEED) / width
+        w = u * u * (3.0 - 2.0 * u)
+
+        # Для x = (vy, r) решаем за один шаг
+        # (x − x0)/dt = w f_dyn(x) + k (x_kin − x), k = (1−w)/(τ w).
+        # Перенос k x влево даёт тот же backward Euler с другим правым
+        # столбцом и шагом. Умножаем на w, чтобы не делить на малый вес.
+        keep = w / (w + dt * (1.0 - w) / _RELAX_TAU)
+        # Когда за тик исчезает >99% памяти, плавно переходим к той же
+        # проекции vy0 → 0, что и в кинематике. Иначе при произвольном
+        # начальном vy на нижней границе останется ступень −vy0/dt.
+        if keep < 0.01:
+            t = keep / 0.01
+            vy0 *= t * t * (3.0 - 2.0 * t)
+
+        r_kin = self._kinematic_rate(delta, drive_accel)
+        s.vy = keep * vy0
+        s.r = keep * r0 + (1.0 - keep) * r_kin
+        self._step_dynamic(dt * w * keep, delta, drive_accel)
+
+        # Силу и момент релаксации должны обеспечить те же две оси.
+        # F = Ff + Fr, M = a·Ff − b·Fr. Ограничиваем их совместно,
+        # затем восстанавливаем скорости в том же неявном временном слое.
+        p = self.p
+        g_lat = self._bank_accel()
+        ay = (s.vy - vy0) / dt + s.v * s.r - g_lat
+        if p.tire_mu > 0.0:
+            cap_f, cap_r = self._lateral_capacity(drive_accel)
+            a, b = p.com_a, p.com_b
+            force = p.mass * ay
+            moment = p.Iz * (s.r - r0) / dt
+            front = (b * force + moment) / (a + b)
+            rear = (a * force - moment) / (a + b)
+            if abs(front) > cap_f or abs(rear) > cap_r:
+                front = _clamp(front, cap_f)
+                rear = _clamp(rear, cap_r)
+                ay = (front + rear) / p.mass
+                s.r = r0 + dt * (a * front - b * rear) / p.Iz
+                s.vy = vy0 + dt * (ay + g_lat - s.v * s.r)
+        return ay
 
     def _step_dynamic(self, dt: float, delta: float,
                       drive_accel: float = 0.0) -> float:
