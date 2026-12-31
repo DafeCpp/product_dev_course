@@ -168,3 +168,24 @@ def test_relaxation_respects_remaining_grip():
     cap = sum(m._lateral_capacity(out.long_accel)) / m.p.mass
     assert out.lat_accel == pytest.approx(-cap)
     assert (s.vy - vy0) / 0.002 + s.v * s.r == pytest.approx(-cap)
+
+
+@pytest.mark.parametrize("front_share", [0.5, 0.2, 0.8])
+def test_relaxation_respects_axle_moments(front_share):
+    p = SimParams(tire_mu=0.1, drive_front_share=front_share)
+    m = VehicleModel(p, dynamic=True)
+    s = m.state
+    s.v, s.r, s.accel = 0.35, 0.25, 8
+    vy0, r0 = s.vy, s.r
+    dt = 0.002
+    out = m.step(dt, 1, 0.6)
+    cap_f, cap_r = m._lateral_capacity(out.long_accel)
+    force = p.mass * ((s.vy - vy0) / dt + s.v * s.r)
+    moment = p.Iz * (s.r - r0) / dt
+    assert force == pytest.approx(p.mass * out.lat_accel)
+    assert abs((p.com_b * force + moment) / (p.com_a + p.com_b)) <= cap_f + 1e-10
+    assert abs((p.com_a * force - moment) / (p.com_a + p.com_b)) <= cap_r + 1e-10
+    if front_share == 0.5:
+        assert cap_f == cap_r == 0
+        assert s.r == r0
+        assert out.yaw_accel == out.lat_accel == 0

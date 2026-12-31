@@ -281,15 +281,25 @@ class VehicleModel:
         s.r = keep * r0 + (1.0 - keep) * r_kin
         self._step_dynamic(dt * w * keep, delta, drive_accel)
 
-        # Релаксация тоже требует боковой силы. Ограничиваем её сумму
-        # и согласуем скорость с фактически доступным ускорением.
-        support = s.v * s.r - self._bank_accel()
-        ay = (s.vy - vy0) / dt + support
-        if self.p.tire_mu > 0.0:
-            cap = sum(self._lateral_capacity(drive_accel)) / self.p.mass
-            if abs(ay) > cap:
-                ay = _clamp(ay, cap)
-                s.vy = vy0 + dt * (ay - support)
+        # Силу и момент релаксации должны обеспечить те же две оси.
+        # F = Ff + Fr, M = a·Ff − b·Fr. Ограничиваем их совместно,
+        # затем восстанавливаем скорости в том же неявном временном слое.
+        p = self.p
+        g_lat = self._bank_accel()
+        ay = (s.vy - vy0) / dt + s.v * s.r - g_lat
+        if p.tire_mu > 0.0:
+            cap_f, cap_r = self._lateral_capacity(drive_accel)
+            a, b = p.com_a, p.com_b
+            force = p.mass * ay
+            moment = p.Iz * (s.r - r0) / dt
+            front = (b * force + moment) / (a + b)
+            rear = (a * force - moment) / (a + b)
+            if abs(front) > cap_f or abs(rear) > cap_r:
+                front = _clamp(front, cap_f)
+                rear = _clamp(rear, cap_r)
+                ay = (front + rear) / p.mass
+                s.r = r0 + dt * (a * front - b * rear) / p.Iz
+                s.vy = vy0 + dt * (ay + g_lat - s.v * s.r)
         return ay
 
     def _step_dynamic(self, dt: float, delta: float,
