@@ -12,6 +12,7 @@
     "mass": 3.0,
     "wheelbase_L": 0.30,
     "com_a": 0.15,
+    "com_height_m": 0.0,
     "com_b": 0.15,
     "Iz": 0.05,
     "Caf": 36.0,

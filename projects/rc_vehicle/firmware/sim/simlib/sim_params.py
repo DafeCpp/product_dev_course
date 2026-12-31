@@ -4,6 +4,7 @@
 под реальные логи — в FW-S2.6 (validation/fitting).
 """
 
+import math
 from dataclasses import dataclass
 
 
@@ -75,6 +76,18 @@ class SimParams:
     road_roll_frequency_hz: float = 10.7
     road_pitch_frequency_hz: float = 6.7
     road_attitude_damping: float = 0.28
+
+    # Высота ЦМ над дорогой [м]. Ноль выключает перенос нагрузки (LOS-581).
+    com_height_m: float = 0.0
+
+    def __post_init__(self) -> None:
+        self.validate_height()
+
+    def validate_height(self) -> None:
+        h = self.com_height_m
+        if (isinstance(h, bool) or not isinstance(h, (int, float))
+                or not math.isfinite(h) or h < 0):
+            raise ValueError("com_height_m должна быть конечной и неотрицательной")
 
 
 def fitted_params_2026_07_18() -> SimParams:

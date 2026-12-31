@@ -425,3 +425,30 @@ def test_cli_list_profiles():
     assert result.returncode == 0, result.stderr
     for name in EXPECTED:
         assert name in result.stdout
+
+
+def test_height_and_legacy_geometry(tmp_path):
+    for profile in list_profile_infos():
+        p = profile.params
+        assert p.com_height_m == 0
+        assert p.com_a + p.com_b == pytest.approx(p.wheelbase_L)
+    p = load_profile(_write(tmp_path, _valid()))
+    assert p.com_height_m == 0
+    p.com_height_m = 0.06
+    path = tmp_path / "height.json"
+    save_profile(p, path)
+    assert load_profile(path) == p
+
+
+@pytest.mark.parametrize("height", [-0.01, float("nan"), float("inf"), True, "0.06"])
+def test_invalid_height(height, tmp_path):
+    with pytest.raises(ValueError, match="com_height_m"):
+        SimParams(com_height_m=height)
+    with pytest.raises(ProfileError, match="com_height_m"):
+        load_profile(_write(tmp_path, _valid(params={"com_height_m": height})))
+    p = SimParams()
+    p.com_height_m = height
+    with pytest.raises(ProfileError, match="com_height_m"):
+        save_profile(p, tmp_path / "invalid.json")
+    with pytest.raises(ValueError, match="com_height_m"):
+        VehicleModel(p)

@@ -187,3 +187,11 @@ def test_fit_road_noise_recovers_synthetic_sigma_and_spectrum():
     assert fitted.road_pitch_frequency_hz == pytest.approx(
         true.road_pitch_frequency_hz, abs=1.0)
     assert diagnostics["channels"]["ax"]["bins"] == 3
+
+
+def test_fit_keeps_fixed_height():
+    base = SimParams(tire_mu=0.8, com_height_m=0.06)
+    drive = _synthetic_drive(base, n=100)
+    for fit, data in ((fit_params, drive), (fit_params_multi, [drive])):
+        fitted, _ = fit(data, base, ["max_accel"])
+        assert fitted.com_height_m == base.com_height_m
