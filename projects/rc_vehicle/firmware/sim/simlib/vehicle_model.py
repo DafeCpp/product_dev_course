@@ -65,6 +65,7 @@ class VehicleModel:
         продольный, задан в СК корпуса и от курса не зависит.
         """
         self.p = params or SimParams()
+        self.p.validate_height()
         self.dynamic = dynamic
         self.state = VehicleState()
         self.slope_rad = math.radians(slope_deg)
@@ -151,28 +152,52 @@ class VehicleModel:
         )
 
     # ── Сцепление (LOS-370) ──────────────────────────────────────────────────
-    def _axle_loads(self) -> tuple[float, float]:
-        """Статические нормальные нагрузки осей [Н] (без переноса веса)."""
+    def _axle_loads(self, drive_accel: float = 0.0) -> tuple[float, float]:
+        """Реакции осей [Н] при фактической силе шин m·drive_accel (LOS-581)."""
         p = self.p
         weight = (p.mass * p.gravity_ms2 * math.cos(self.slope_rad)
                   * math.cos(self.bank_rad))
         L = p.com_a + p.com_b
-        return weight * p.com_b / L, weight * p.com_a / L
+        front = weight * p.com_b / L
+        rear = weight * p.com_a / L
+        # До отрыва колёс. На границе убираем погрешность округления.
+        transfer = p.mass * drive_accel * (p.com_height_m / L)
+        transfer = max(-rear, min(front, transfer))
+        return front - transfer, rear + transfer
 
     def _drive_shares(self) -> tuple[float, float]:
         front = min(max(self.p.drive_front_share, 0.0), 1.0)
         return front, 1.0 - front
 
-    def _traction_limit_accel(self) -> float:
-        """Наибольшее ускорение привода [м/с²], которое передадут шины.
+    def _traction_limits(self) -> tuple[float, float]:
+        """Интервал продольной specific force [м/с²] с учётом переноса.
 
-        Предел — первая ось, упёршаяся в μ·N_i при своей доле тяги.
+        Для Fx = d·Q, Q ≥ 0, подставляем реакции в |Fi| ≤ μ·Ni.
+        У нагружаемой оси коэффициент при Q может стать неположительным:
+        тогда она не ограничивает тягу. Разгружаемая ограничивает Q
+        даже при нулевой доле тяги (граница потери контакта).
         """
         p = self.p
-        limits = [p.tire_mu * n / share
-                  for n, share in zip(self._axle_loads(), self._drive_shares())
-                  if share > 0.0]
-        return min(limits) / p.mass if limits else 0.0
+        nf, nr = self._axle_loads()
+        sf, sr = self._drive_shares()
+        mu = p.tire_mu
+        k = p.com_height_m / (p.com_a + p.com_b)
+
+        def limit(direction: float) -> float:
+            bounds = []
+            cf = sf + direction * mu * k
+            cr = sr - direction * mu * k
+            if cf > 0.0:
+                bounds.append(mu * nf / cf)
+            if cr > 0.0:
+                bounds.append(mu * nr / cr)
+            if k > 0.0:
+                bounds.append((nf if direction > 0 else nr) / k)
+            return min(bounds) / p.mass
+
+        positive = limit(1.0)
+        negative = limit(-1.0) if k else positive
+        return -negative, positive
 
     def _traction_limited_accel(self, dt: float, grade_accel: float) -> float:
         """Продольная specific force корпуса с учётом предела сцепления.
@@ -191,21 +216,21 @@ class VehicleModel:
         if p.tire_mu <= 0.0:
             self._wheels_spinning = False
             return s.accel - p.drag_coeff * s.v
-        limit = self._traction_limit_accel()
+        low, high = self._traction_limits()
         if not self._wheels_spinning:
             demand = s.accel - p.drag_coeff * s.v
-            if abs(demand) <= limit:
+            if low <= demand <= high:
                 return demand
             self._wheels_spinning = True
             self._spin_dir = 1.0 if demand > 0.0 else -1.0
             s.wheel_v = s.v
-        friction = self._spin_dir * limit
+        friction = high if self._spin_dir > 0 else low
         s.wheel_v += ((s.accel - p.drag_coeff * s.wheel_v - friction)
                       * _WHEEL_SPIN_GAIN * dt)
         v_next = s.v + (friction - grade_accel + s.r * s.vy) * dt
         if (s.wheel_v - v_next) * self._spin_dir <= 0.0:
             self._wheels_spinning = False  # корпус догнал колёса — сцепление
-            return max(-limit, min(limit, s.accel - p.drag_coeff * s.v))
+            return max(low, min(high, s.accel - p.drag_coeff * s.v))
         return friction
 
     def _bank_accel(self) -> float:
@@ -229,7 +254,7 @@ class VehicleModel:
         """
         p = self.p
         caps = []
-        for n, share in zip(self._axle_loads(), self._drive_shares()):
+        for n, share in zip(self._axle_loads(drive_accel), self._drive_shares()):
             grip = p.tire_mu * n
             fx = p.mass * drive_accel * share
             caps.append(math.sqrt(max(grip * grip - fx * fx, 0.0)))
