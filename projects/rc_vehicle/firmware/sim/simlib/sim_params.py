@@ -88,6 +88,13 @@ class SimParams:
     # Форма боковой силы (LOS-582), 0 сохраняет жёсткое насыщение.
     tire_shape_c: float = 0.0
 
+    # LOS-590. Numeric flags preserve the schema-1 profile format.
+    four_wheel: float = 0.0
+    front_track_m: float = 0.0
+    rear_track_m: float = 0.0
+    wheel_inertia_kg_m2: float = 0.0  # one wheel, not the equivalent group
+    ackermann: float = 1.0
+
     def __post_init__(self) -> None:
         self.validate_geometry()
 
@@ -99,6 +106,26 @@ class SimParams:
 
     def validate_geometry(self) -> None:
         self.validate_height()
+        if self.four_wheel not in (0, 1) or self.ackermann not in (0, 1):
+            raise ValueError("four_wheel and ackermann must be 0 or 1")
+        if self.four_wheel:
+            positive = (self.front_track_m, self.rear_track_m, self.wheel_radius_m,
+                        self.wheel_inertia_kg_m2, self.mass, self.Iz, self.com_a,
+                        self.com_b, self.gravity_ms2, self.motor_tau)
+            if not all(0 < x < math.inf for x in positive):
+                raise ValueError("four_wheel requires finite positive geometry and inertia")
+            if self.wheel_inertia_eq_kg_m2 != 0:
+                raise ValueError("four_wheel uses wheel_inertia_kg_m2 only")
+            if not math.isclose(self.wheelbase_L, self.com_a + self.com_b):
+                raise ValueError("wheelbase_L must equal com_a + com_b")
+            if not (0 <= self.drive_front_share <= 1 and math.isfinite(self.tire_mu)
+                    and all(0 <= x < math.inf for x in (self.drag_coeff, self.Caf,
+                                                        self.Car, self.servo_slew_dps))):
+                raise ValueError("Invalid four_wheel drive or tire parameters")
+            if not 0 <= self.servo_max_deg < 90 or (self.ackermann and
+                    self.front_track_m * math.tan(math.radians(self.servo_max_deg))
+                    >= 2 * self.wheelbase_L):
+                raise ValueError("Degenerate steering geometry")
         c = self.tire_shape_c
         if type(c) not in (int, float) or not (c == 0 or 1 < c < 2):
             raise ValueError("tire_shape_c должна быть равна 0 или лежать строго между 1 и 2")

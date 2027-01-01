@@ -32,7 +32,7 @@ from simlib.profiles import CATEGORIES
 EXPECTED = {
     "default", "fitted_2026_07_18", "fitted_dynamic_2026_07_18",
     "fitted_2026_08_02",
-    "light", "heavy", "drift",
+    "light", "heavy", "drift", "four_wheel",
 }
 _SIM_DIR = Path(__file__).resolve().parent.parent
 
@@ -358,7 +358,7 @@ def test_drift_requires_dynamic():
 def test_only_dynamic_profiles_recommend_dynamic():
     for info in list_profile_infos():
         assert info.recommended_dynamic == (
-            info.name in {"drift", "fitted_dynamic_2026_07_18"})
+            info.name in {"drift", "fitted_dynamic_2026_07_18", "four_wheel"})
 
 
 # ── Интеграция ───────────────────────────────────────────────────────────────
@@ -386,7 +386,7 @@ def _tiny_log(tmp_path) -> str:
 
 def _run_cli(*args, cwd=None):
     return subprocess.run([sys.executable, "validate_logs.py", *args],
-                          cwd=cwd or _SIM_DIR, capture_output=True, text=True)
+                          cwd=cwd or _SIM_DIR, capture_output=True, text=True, check=False)
 
 
 def test_cli_no_fit_save_keeps_source_provenance(tmp_path):
