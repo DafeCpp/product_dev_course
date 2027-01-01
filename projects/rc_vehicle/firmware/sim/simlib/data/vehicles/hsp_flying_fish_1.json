@@ -56,6 +56,61 @@
           "rad/(s*V)"
         ]
       }
+    },
+    {
+      "status": "catalog",
+      "source": "https://www.rcscrapyard.net/manuals/hsp/1-10-EP-Models3/1-10-EP-Models3-03.jpg",
+      "method": "E1, размеры и номинальная редукция до конверсии",
+      "date": null,
+      "uncertainty": "Проверить экземпляр, допуск неизвестен",
+      "values": {
+        "wheelbase_L": [
+          0.26,
+          "m"
+        ],
+        "diameter": [
+          0.065,
+          "m"
+        ],
+        "width": [
+          0.026,
+          "m"
+        ],
+        "legacy_ratio": [
+          6.52,
+          "1"
+        ]
+      }
+    },
+    {
+      "status": "catalog",
+      "source": "https://www.rcscrapyard.net/manuals/hsp/1-10-EP-Models3/1-10-EP-Models3-35.jpg",
+      "method": "03005, 03004",
+      "date": null,
+      "uncertainty": "Проверить экземпляр, допуск неизвестен",
+      "values": {
+        "pinion": [
+          26,
+          "1"
+        ],
+        "spur": [
+          58,
+          "1"
+        ]
+      }
+    },
+    {
+      "status": "catalog",
+      "source": "https://hobbiesdirect.com.au/products/hsp-38t-differential-gear-02029-6271",
+      "method": "02029, зубья 02030 не подтверждены",
+      "date": null,
+      "uncertainty": "Проверить экземпляр, допуск неизвестен",
+      "values": {
+        "ring": [
+          38,
+          "1"
+        ]
+      }
     }
   ],
   "setups": {
