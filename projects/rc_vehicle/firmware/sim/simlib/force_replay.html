@@ -48,7 +48,9 @@ th:first-child{text-align:left}
 .bar.slip i{background:#ffb454}
 .wheel svg{display:block;width:100%;max-height:168px;margin:4px auto}
 .wheel .limit{color:#6be3d3;margin-bottom:6px}
-#circle-key{display:block;margin:0 0 8px}
+#circle-key{margin-bottom:10px}
+#circle-key small{flex:1;min-width:190px}
+#circle-key label{white-space:nowrap}
 </style>
 <main>
 <header><h1><b>RC</b> / Повтор тестов</h1><small id="status"></small></header>
@@ -61,7 +63,14 @@ th:first-child{text-align:left}
 </div>
 <canvas id="scene" aria-label="Машина, траектория и силы в осях кузова"></canvas>
 <div id="contacts" hidden>
-<small id="circle-key">Круги трения · контур — предел μFz, белая стрелка — сила в пятне контакта. Масштаб общий для всех колёс заезда.</small>
+<div class="row" id="circle-key">
+  <small>Круги трения · контур — предел μFz, белая стрелка — сила в пятне контакта.
+  <span style="color:#e6adff">След</span> тускнеет от новых точек к старым.</small>
+  <label>След <select id="trail">
+    <option value="0">Выкл.</option><option value="1">1 с</option>
+    <option value="3" selected>3 с</option><option value="5">5 с</option>
+  </select></label>
+</div>
 <div id="spin"></div>
 <table id="values">
 <thead><tr><th>Колесо</th><th>Fx, Н</th><th>Fy, Н</th><th>Fxy, Н</th><th>Fz, Н</th></tr></thead>
@@ -109,8 +118,42 @@ function path(ctx,points,color,width=1,fill=false){
 let preview,animation,frames,peak,duration,yaw=-.72,pitch=.65,drag,playing=false,start;
 const mode=el('mode'),normal=el('normal');
 let wheelPeak,normalPeak,circlePeak;
+const trail=el('trail');
+const trailBands=12;
+function forceTrail(svg,name){
+  // Separate paths give a time fade even when a maneuver doubles back.
+  const layer=svg.querySelector('.trail');
+  const paths=Array.from({length:trailBands},(_,age)=>{
+    const segment=document.createElementNS(svg.namespaceURI,'path');
+    segment.setAttribute('opacity',1-.85*age/(trailBands-1));
+    layer.prepend(segment);
+    return segment;
+  });
+  return (rows,index,seconds,peak)=>{
+    const now=rows[index][0];
+    const span=Math.min(seconds,now-rows[0][0]);
+    const lines=Array(trailBands).fill('');
+    let previous='',band=-1;
+    // Use recorded time, never playback time. Stop at a missing contact.
+    for(let i=index;seconds>0 && i>=0;i--){
+      const age=now-rows[i][0];
+      const wheel=rows[i][12]?.[name];
+      if(age>seconds || !wheel)break;
+      const point=(wheel[3]/peak*62).toFixed(2)+' '+(-wheel[4]/peak*62).toFixed(2);
+      const next=span>0?min(trailBands-1,Math.floor(age/span*trailBands)):0;
+      if(previous && point!==previous){
+        if(next!==band)lines[next]+='M'+previous;
+        lines[next]+='L'+point;
+        band=next;
+      }
+      previous=point;
+    }
+    paths.forEach((path,i)=>path.setAttribute('d',lines[i]));
+  };
+}
 function frictionCircle(card,name){
   const svg=card.querySelector('svg');
+  const updateTrail=forceTrail(svg,name);
   const ring=svg.querySelector('.boundary');
   const noGrip=svg.querySelector('.no-grip');
   const components=svg.querySelector('.components');
@@ -118,6 +161,7 @@ function frictionCircle(card,name){
   const caption=card.querySelector('.limit');
   const value=caption.querySelector('span');
   return (fx,fy,limit)=>{
+    updateTrail(frames,+seek.value,+trail.value,circlePeak);
     // Wheel-local axes. Invert Fy only when converting to screen coordinates.
     const x=fx/circlePeak*62,y=-fy/circlePeak*62;
     const length=hypot(x,y);
@@ -148,6 +192,7 @@ function wheelCard(name){
         <text x="71" y="4" fill="#ffb454">Fx</text>
         <text x="5" y="-65" fill="#cd9aff">Fy</text>
       </g>
+      <g class="trail" fill="none" stroke="#e6adff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
       <path class="components" fill="none" stroke="#9bb6cb" stroke-dasharray="3 3"/>
       <path class="arrow" fill="none" stroke="#f4faff" stroke-width="2.6" stroke-linejoin="round"/>
       <circle r="2.6" fill="#f4faff"/>
@@ -367,7 +412,7 @@ for(const [id,step] of [['prev',-1],['next',1]]){
   el(id).onclick=()=>{stop();seek.value=+seek.value+step;draw()};
 }
 el('chart').onclick=e=>{stop();go(duration*e.offsetX/e.target.clientWidth)};
-camera.onchange=mode.onchange=normal.onchange=draw;
+trail.onchange=camera.onchange=mode.onchange=normal.onchange=draw;
 const canvas=el('scene');
 canvas.onpointerdown=e=>{
   canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch];
