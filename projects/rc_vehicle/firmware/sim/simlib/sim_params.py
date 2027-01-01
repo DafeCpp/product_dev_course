@@ -85,6 +85,9 @@ class SimParams:
     wheel_radius_m: float = 0.0
     wheel_inertia_eq_kg_m2: float = 0.0
 
+    # Форма боковой силы (LOS-582), 0 сохраняет жёсткое насыщение.
+    tire_shape_c: float = 0.0
+
     def __post_init__(self) -> None:
         self.validate_geometry()
 
@@ -96,6 +99,9 @@ class SimParams:
 
     def validate_geometry(self) -> None:
         self.validate_height()
+        c = self.tire_shape_c
+        if type(c) not in (int, float) or not (c == 0 or 1 < c < 2):
+            raise ValueError("tire_shape_c должна быть равна 0 или лежать строго между 1 и 2")
         for name in ("wheel_radius_m", "wheel_inertia_eq_kg_m2"):
             value = getattr(self, name)
             if (isinstance(value, bool) or not isinstance(value, (int, float))

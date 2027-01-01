@@ -8,6 +8,7 @@ import itertools
 import math
 from dataclasses import dataclass
 
+from . import lateral
 from .sim_params import SimParams
 from .vesc import VescDrive
 from .vesc_config import VescConfig
@@ -73,6 +74,7 @@ class VehicleModel:
         if vesc and self.p.wheel_inertia_eq_kg_m2 <= 0:
             raise ValueError("VESC требует wheel_radius_m и wheel_inertia_eq_kg_m2 > 0")
         self.vesc = VescDrive(vesc) if vesc else None
+        self.lateral_stats: lateral.Diagnostics | None = None
         self.dynamic = dynamic
         self.state = VehicleState()
         self.slope_rad = math.radians(slope_deg)
@@ -108,6 +110,7 @@ class VehicleModel:
         p = self.p
         s = self.state
 
+        self.lateral_stats = None
         if not math.isfinite(dt) or dt < 0:
             raise ValueError("dt должен быть конечным и неотрицательным")
         if p.wheel_inertia_eq_kg_m2 and dt == 0:
@@ -368,8 +371,16 @@ class VehicleModel:
 
         if p.tire_mu <= 0.0:
             return self._solve_lateral(dt, delta, v, p.Caf, p.Car)
-        return self._solve_lateral_saturated(
-            dt, delta, v, self._lateral_capacity(drive_accel))
+        caps = self._lateral_capacity(drive_accel)
+        if p.tire_shape_c:
+            self.lateral_stats = lateral.Diagnostics()
+            s.vy, s.r, ay = lateral.solve(
+                p, dt, v, s.vy, s.r, delta, self._bank_accel(), caps,
+                self.lateral_stats, self._axle_curve)
+            return ay
+        return self._solve_lateral_saturated(dt, delta, v, caps)
+
+    _axle_curve = staticmethod(lateral.axle_force)
 
     def _solve_lateral_saturated(self, dt: float, delta: float, v: float,
                                  caps: tuple[float, float]) -> float:
