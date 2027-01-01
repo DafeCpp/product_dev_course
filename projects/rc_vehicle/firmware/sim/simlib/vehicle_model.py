@@ -4,11 +4,12 @@
 yaw rate и скорость (вход для синтеза сенсоров, см. sensors.py).
 """
 
+import copy
 import itertools
 import math
 from dataclasses import dataclass
 
-from . import lateral
+from . import four_wheel, lateral
 from .sim_params import SimParams
 from .vesc import VescDrive
 from .vesc_config import VescConfig
@@ -36,6 +37,7 @@ class VehicleState:
     accel: float = 0.0  # м/с², текущее продольное ускорение после лага мотора
     servo_deg: float = 0.0  # текущий угол серво
     wheel_v: float = 0.0  # м/с, окружная скорость ведущих колёс (LOS-370)
+    omega: tuple[float, ...] = (0., 0., 0., 0.)  # рад/с FL FR RL RR
 
 
 @dataclass
@@ -51,6 +53,15 @@ class StepOutput:
     # пробуксовка назад на реверсе). 0 — катятся без проскальзывания.
     slip_ratio: float = 0.0
     yaw_accel: float = 0.0  # рад/с², для акселерометра вне центра масс (LOS-384)
+
+
+@dataclass
+class FourWheelOutput(StepOutput):
+    contacts: tuple[four_wheel.Contact, ...] = ()
+    max_abs_slip: float = 0.0
+    worst_wheel: str | None = None
+    residual: float = 0.0
+    evaluations: int = 0
 
 
 class VehicleModel:
@@ -71,7 +82,10 @@ class VehicleModel:
         """
         self.p = params or SimParams()
         self.p.validate_geometry()
-        if vesc and self.p.wheel_inertia_eq_kg_m2 <= 0:
+        if self.p.four_wheel and not dynamic:
+            raise ValueError("four_wheel requires dynamic=True")
+        self.local_mu: tuple[float, ...] | None = None
+        if vesc and not self.p.four_wheel and self.p.wheel_inertia_eq_kg_m2 <= 0:
             raise ValueError("VESC требует wheel_radius_m и wheel_inertia_eq_kg_m2 > 0")
         self.vesc = VescDrive(vesc) if vesc else None
         self.lateral_stats: lateral.Diagnostics | None = None
@@ -79,6 +93,14 @@ class VehicleModel:
         self.state = VehicleState()
         self.slope_rad = math.radians(slope_deg)
         self.bank_rad = math.radians(bank_deg)
+        self._wheels_spinning = False
+        self._spin_dir = 1.0
+
+    def reset(self) -> None:
+        """Reset actuators, contacts and local road overrides, preserving grade."""
+        self.state = VehicleState()
+        self.vesc = VescDrive(self.vesc.c) if self.vesc else None
+        self.local_mu = self.lateral_stats = None
         self._wheels_spinning = False
         self._spin_dir = 1.0
 
@@ -113,10 +135,24 @@ class VehicleModel:
         self.lateral_stats = None
         if not math.isfinite(dt) or dt < 0:
             raise ValueError("dt должен быть конечным и неотрицательным")
+        if p.four_wheel:
+            if len(s.omega) != 4 or not all(map(math.isfinite, s.omega)):
+                raise ValueError("Expected four finite angular velocities")
+            if self.local_mu is not None and (len(self.local_mu) != 4 or not all(
+                    0 <= mu < math.inf for mu in self.local_mu)):
+                raise ValueError("local_mu requires four finite nonnegative values")
+            if dt == 0:
+                delta = math.radians(s.servo_deg)
+                patches = four_wheel.geometry(p, delta)
+                u = p.wheel_radius_m * four_wheel.weighted(patches, s.omega)
+                vx = four_wheel.weighted(patches, (i.velocity(s.v, s.vy, s.r)[0]
+                                                    for i in patches))
+                return FourWheelOutput(0., 0., s.r, s.v, delta, u, four_wheel.slip(u, vx))
         if p.wheel_inertia_eq_kg_m2 and dt == 0:
             return StepOutput(0.0, 0.0, s.r, s.v, math.radians(s.servo_deg),
                               s.wheel_v, self._slip_ratio())
 
+        previous_accel = s.accel
         if self.vesc is None:
             # Мотор: ускорение первого порядка + линейное сопротивление.
             # Точная дискретизация лага (устойчива при любом dt/τ, важно для fitting).
@@ -126,6 +162,16 @@ class VehicleModel:
         # именно её меряет акселерометр. Тяжесть вдоль склона меняет скорость,
         # но акселерометром не видна (свободное падение по склону).
         grade_accel = p.gravity_ms2 * math.sin(self.slope_rad)
+        if p.four_wheel:
+            previous_servo = s.servo_deg
+            # A rejected nonlinear step must not consume actuator time.
+            backup = copy.deepcopy(self.vesc) if self.vesc else None
+            try:
+                return self._step_four(dt, throttle, steering, grade_accel)
+            except (ValueError, RuntimeError, ArithmeticError):
+                s.accel, s.servo_deg = previous_accel, previous_servo
+                self.vesc = backup
+                raise
         if p.wheel_inertia_eq_kg_m2 > 0:
             # Решатель уже обновляет обе скорости одним импульсом.
             low, high = self._traction_limits() if p.tire_mu > 0 else (-math.inf, math.inf)
@@ -168,13 +214,7 @@ class VehicleModel:
         else:
             lat_accel = self._step_kinematic(dt, delta, long_accel)
 
-        s.psi += s.r * dt
-
-        # Поворачиваем скорость из осей кузова (вперёд, влево) в мировые оси.
-        cos_psi = math.cos(s.psi)
-        sin_psi = math.sin(s.psi)
-        s.x += (s.v * cos_psi - s.vy * sin_psi) * dt
-        s.y += (s.v * sin_psi + s.vy * cos_psi) * dt
+        self._advance_pose(dt)
 
         return StepOutput(
             long_accel=long_accel,
@@ -186,6 +226,51 @@ class VehicleModel:
             slip_ratio=self._slip_ratio(),
             yaw_accel=(s.r - r_prev) / dt if dt > 0.0 else 0.0,
         )
+
+    def _advance_pose(self, dt: float) -> None:
+        s = self.state
+        s.psi += s.r * dt
+
+        # Поворачиваем скорость из осей кузова (вперёд, влево) в мировые оси.
+        cos_psi = math.cos(s.psi)
+        sin_psi = math.sin(s.psi)
+        s.x += (s.v * cos_psi - s.vy * sin_psi) * dt
+        s.y += (s.v * sin_psi + s.vy * cos_psi) * dt
+
+    def _step_four(self, dt: float, throttle: float, steering: float,
+                   grade_accel: float) -> FourWheelOutput:
+        p, s = self.p, self.state
+        delta = self._servo_angle(steering, dt)
+        patches = four_wheel.geometry(p, delta)
+        mu = self.local_mu if self.local_mu is not None else (
+            (p.tire_mu if p.tire_mu > 0 else math.inf,) * 4)
+        if self.vesc:
+            shaft = four_wheel.weighted(patches, s.omega)
+            # d(shaft)/dt = Tw * sum(w_i²/J_i) for free wheels.
+            inertia = p.wheel_inertia_kg_m2 / sum(i.weight**2 for i in patches)
+            torque = self.vesc.step(dt, throttle, shaft, inertia)
+            damping = self.vesc.c.damping_ns_m
+            if self.vesc.c.wheels_up:
+                mu = (0.,) * 4
+        else:
+            torque = p.mass * p.wheel_radius_m * s.accel
+            damping = p.mass * p.drag_coeff
+
+        result = four_wheel.solve(
+            p, dt, patches, s.omega, mu, (s.v, s.vy, s.r), torque, damping,
+            (-grade_accel, self._bank_accel()), self._axle_loads)
+        contacts = result.contacts
+        s.v, s.vy, s.r = result.velocity
+        s.omega = tuple(i.omega for i in contacts)
+        s.wheel_v = four_wheel.weighted(patches, (i.u for i in contacts))
+        vx = four_wheel.weighted(patches, (i.vx for i in contacts))
+        worst = max(contacts, key=lambda i: abs(i.kappa))
+        self._advance_pose(dt)
+        fx, fy, mz = result.wrench
+        return FourWheelOutput(
+            fx/p.mass, fy/p.mass, s.r, s.v, delta, s.wheel_v,
+            four_wheel.slip(s.wheel_v, vx), mz/p.Iz, contacts,
+            abs(worst.kappa), worst.patch.name, result.residual, result.evaluations)
 
     # ── Сцепление (LOS-370) ──────────────────────────────────────────────────
     def _axle_loads(self, drive_accel: float = 0.0) -> tuple[float, float]:

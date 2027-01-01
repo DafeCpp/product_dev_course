@@ -9,6 +9,11 @@
   },
   "recommended_dynamic": false,
   "params": {
+    "four_wheel": 0.0,
+    "front_track_m": 0.0,
+    "rear_track_m": 0.0,
+    "wheel_inertia_kg_m2": 0.0,
+    "ackermann": 1.0,
     "mass": 2.0,
     "wheel_radius_m": 0.0,
     "wheel_inertia_eq_kg_m2": 0.0,

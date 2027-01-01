@@ -72,8 +72,8 @@ def load_drive_log(path: str, use_applied: bool = True) -> dict:
     ts, thr, steer, yaw, yaw_deg, spd, slip, lon = [], [], [], [], [], [], [], []
     with open(path, newline="") as fh:
         for row in csv.DictReader(fh):
-            def f(key: str) -> float:
-                v = row.get(key, "")
+            def f(key: str, record=row) -> float:
+                v = record.get(key, "")
                 try:
                     return float(v) if v not in (None, "") else 0.0
                 except ValueError:
@@ -295,6 +295,11 @@ def simulate(params: SimParams, throttle, steering, dt,
         # реверсе VehicleModel сбрасывает vy и slip считается нулевым.
         slip[i] = math.degrees(math.atan2(m.state.vy, m.state.v)) \
             if m.state.v >= 1e-9 else 0.0
+        if params.four_wheel:
+            # Mirror VehicleEkf::GetSpeedMs/GetSlipAngleRad on both directions.
+            spd[i] = math.hypot(m.state.v, m.state.vy)
+            slip[i] = (math.degrees(math.atan2(m.state.vy, m.state.v))
+                       if spd[i] >= 0.3 and m.state.v >= -0.3 else 0.0)
         lon[i] = o.long_accel
     return {
         "yaw_rate_dps": yaw,
@@ -329,6 +334,12 @@ def _cost(pred: dict, rec: dict, channels) -> float:
     return total if math.isfinite(total) else 1.0e9
 
 
+def _check_fit_fields(free_fields: list[str]) -> None:
+    if set(free_fields).intersection({"four_wheel", "ackermann", "front_track_m",
+                                     "rear_track_m", "wheel_inertia_kg_m2"}):
+        raise ValueError("LOS-590: four-wheel parameters require independent measurements")
+
+
 def fit_params(drive: dict, base_params: SimParams, free_fields: list[str],
                channels=CHANNELS, dynamic: bool = False):
     """Подобрать `free_fields` под минимум ошибки (Nelder-Mead).
@@ -337,6 +348,7 @@ def fit_params(drive: dict, base_params: SimParams, free_fields: list[str],
     """
     from scipy.optimize import minimize
 
+    _check_fit_fields(free_fields)
     x0 = np.array([getattr(base_params, f) for f in free_fields], float)
     scale = np.where(np.abs(x0) > 1e-9, np.abs(x0), 1.0)
 
@@ -369,6 +381,7 @@ def fit_params_multi(drives: list[dict], base_params: SimParams,
     """
     from scipy.optimize import minimize
 
+    _check_fit_fields(free_fields)
     x0 = np.array([getattr(base_params, f) for f in free_fields], float)
     scale = np.where(np.abs(x0) > 1e-9, np.abs(x0), 1.0)
 
