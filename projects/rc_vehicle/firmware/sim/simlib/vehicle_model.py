@@ -7,9 +7,10 @@ yaw rate и скорость (вход для синтеза сенсоров, �
 import copy
 import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import four_wheel, lateral
+from .load_transfer import LoadTransfer
 from .sim_params import SimParams
 from .vesc import VescDrive
 from .vesc_config import VescConfig
@@ -62,6 +63,9 @@ class FourWheelOutput(StepOutput):
     worst_wheel: str | None = None
     residual: float = 0.0
     evaluations: int = 0
+    transfer: LoadTransfer | None = None
+    # Only populated on subdivision. Contacts/transfer describe the last leaf.
+    substeps: tuple[tuple[float, "FourWheelOutput"], ...] = ()
 
 
 class VehicleModel:
@@ -152,26 +156,13 @@ class VehicleModel:
             return StepOutput(0.0, 0.0, s.r, s.v, math.radians(s.servo_deg),
                               s.wheel_v, self._slip_ratio())
 
-        previous_accel = s.accel
-        if self.vesc is None:
-            # Мотор: ускорение первого порядка + линейное сопротивление.
-            # Точная дискретизация лага (устойчива при любом dt/τ, важно для fitting).
-            a_cmd = self._motor_accel_cmd(throttle)
-            s.accel += (a_cmd - s.accel) * (1.0 - math.exp(-dt / p.motor_tau))
         # long_accel — specific force по X корпуса (тяга минус сопротивление):
         # именно её меряет акселерометр. Тяжесть вдоль склона меняет скорость,
         # но акселерометром не видна (свободное падение по склону).
         grade_accel = p.gravity_ms2 * math.sin(self.slope_rad)
         if p.four_wheel:
-            previous_servo = s.servo_deg
-            # A rejected nonlinear step must not consume actuator time.
-            backup = copy.deepcopy(self.vesc) if self.vesc else None
-            try:
-                return self._step_four(dt, throttle, steering, grade_accel)
-            except (ValueError, RuntimeError, ArithmeticError):
-                s.accel, s.servo_deg = previous_accel, previous_servo
-                self.vesc = backup
-                raise
+            return self._advance_four(dt, throttle, steering, grade_accel, 0)
+        self._motor_lag(dt, throttle)
         if p.wheel_inertia_eq_kg_m2 > 0:
             # Решатель уже обновляет обе скорости одним импульсом.
             low, high = self._traction_limits() if p.tire_mu > 0 else (-math.inf, math.inf)
@@ -237,6 +228,60 @@ class VehicleModel:
         s.x += (s.v * cos_psi - s.vy * sin_psi) * dt
         s.y += (s.v * sin_psi + s.vy * cos_psi) * dt
 
+    def _motor_lag(self, dt: float, throttle: float) -> None:
+        p, s = self.p, self.state
+        if self.vesc is None:
+            # Мотор: ускорение первого порядка + линейное сопротивление.
+            # Точная дискретизация лага (устойчива при любом dt/τ, важно для fitting).
+            a_cmd = self._motor_accel_cmd(throttle)
+            s.accel += (a_cmd - s.accel) * (1.0 - math.exp(-dt / p.motor_tau))
+
+    def _advance_four(self, dt: float, throttle: float, steering: float,
+                      grade: float, depth: int) -> FourWheelOutput:
+        # Keep the caller's VehicleState reference valid even on failed retries.
+        before = copy.copy(self.state)
+        drive = copy.deepcopy(self.vesc) if self.vesc else None
+
+        def restore():
+            vars(self.state).update(vars(before))
+            self.vesc = drive
+
+        try:
+            self._motor_lag(dt, throttle)
+            return self._step_four(dt, throttle, steering, grade)
+        except four_wheel.ContactConvergenceError:
+            restore()
+            if not self.p.lateral_load_transfer or depth >= 3:
+                raise
+            # The ESC clock advances only in whole microseconds.
+            first_dt = second_dt = dt / 2
+            if drive:
+                us = round(dt * 1e6)
+                if us < 2:
+                    raise
+                first_dt = (us // 2) / 1e6
+                second_dt = (us - us // 2) / 1e6
+                self.vesc = copy.deepcopy(drive)
+        except (ValueError, RuntimeError, ArithmeticError):
+            restore()
+            raise
+
+        try:
+            a = self._advance_four(first_dt, throttle, steering, grade, depth+1)
+            b = self._advance_four(second_dt, throttle, steering, grade, depth+1)
+        except (ValueError, RuntimeError, ArithmeticError):
+            restore()
+            raise
+        # The IMU sees the time-weighted force over the requested interval.
+        frac = first_dt / dt
+        return replace(
+            b, long_accel=frac*a.long_accel + (1-frac)*b.long_accel,
+            lat_accel=frac*a.lat_accel + (1-frac)*b.lat_accel,
+            yaw_accel=(b.yaw_rate-before.r)/dt,
+            evaluations=a.evaluations+b.evaluations,
+            residual=max(a.residual,b.residual),
+            substeps=(a.substeps or ((first_dt,a),)) + (b.substeps or ((second_dt,b),)))
+
     def _step_four(self, dt: float, throttle: float, steering: float,
                    grade_accel: float) -> FourWheelOutput:
         p, s = self.p, self.state
@@ -270,7 +315,8 @@ class VehicleModel:
         return FourWheelOutput(
             fx/p.mass, fy/p.mass, s.r, s.v, delta, s.wheel_v,
             four_wheel.slip(s.wheel_v, vx), mz/p.Iz, contacts,
-            abs(worst.kappa), worst.patch.name, result.residual, result.evaluations)
+            abs(worst.kappa), worst.patch.name, result.residual, result.evaluations,
+            result.transfer)
 
     # ── Сцепление (LOS-370) ──────────────────────────────────────────────────
     def _axle_loads(self, drive_accel: float = 0.0) -> tuple[float, float]:

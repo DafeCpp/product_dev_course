@@ -94,6 +94,8 @@ class SimParams:
     rear_track_m: float = 0.0
     wheel_inertia_kg_m2: float = 0.0  # one wheel, not the equivalent group
     ackermann: float = 1.0
+    lateral_load_transfer: float = 0.0  # numeric switch for schema 1
+    lateral_moment_front_share: float = 0.5  # roll moment, independent of drive
 
     def __post_init__(self) -> None:
         self.validate_geometry()
@@ -108,6 +110,11 @@ class SimParams:
         self.validate_height()
         if self.four_wheel not in (0, 1) or self.ackermann not in (0, 1):
             raise ValueError("four_wheel and ackermann must be 0 or 1")
+        if self.lateral_load_transfer not in (0, 1) or (
+                self.lateral_load_transfer and not self.four_wheel):
+            raise ValueError("lateral_load_transfer must be 0 or 1 and requires four_wheel")
+        if not 0 <= self.lateral_moment_front_share <= 1:
+            raise ValueError("lateral_moment_front_share must lie in [0, 1]")
         if self.four_wheel:
             positive = (self.front_track_m, self.rear_track_m, self.wheel_radius_m,
                         self.wheel_inertia_kg_m2, self.mass, self.Iz, self.com_a,
