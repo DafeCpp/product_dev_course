@@ -76,7 +76,7 @@ def test_wheel_frame_balance():
     assert wheels["FR"][3] > 0
     sx = sy = sz = moment = 0.
     for contact in out.contacts:
-        x, y, angle, fx, fy, normal = wheels[contact.patch.name]
+        x, y, angle, fx, fy, normal = wheels[contact.patch.name][:6]
         assert (x, y) == (contact.patch.x, contact.patch.y)
         u = math.cos(angle) * fx - math.sin(angle) * fy
         v = math.sin(angle) * fx + math.cos(angle) * fy
@@ -96,3 +96,52 @@ def test_chassis_only_frame():
     track = Track()
     track.record(car, .002, car.step(.002, 1, 0))
     assert len(track.export()[0]) == 12
+
+
+def test_spin_and_slip_survive_decimation():
+    import math
+
+    from simlib import get_profile
+
+    car = VehicleModel(get_profile("four_wheel"), dynamic=True)
+    car.local_mu = (0, .8, .8, .8)
+    car.state.accel = -3.3  # Start above the low-speed slip deadband within five steps.
+    track = Track(stride=3)
+    phases = [0.] * 4
+    for dt in [.002, .001, .003, .002, .002]:
+        out = car.step(dt, -1, 0)
+        track.record(car, dt, out)
+        for i, contact in enumerate(out.contacts):
+            phases[i] += contact.omega * dt
+    frames = track.export()
+    assert len(frames) == 3
+    wheels = frames[-1][12]
+    for phase, contact in zip(phases, out.contacts, strict=True):
+        omega, slip, angle, radius, _, _ = wheels[contact.patch.name][6:]
+        assert omega == contact.omega < 0
+        assert slip == contact.kappa
+        assert angle == pytest.approx(phase % math.tau)
+        assert radius == car.p.wheel_radius_m
+    assert wheels["FL"][7] < 0
+    assert wheels["FL"][10:] == [0, 0]
+    assert wheels["FR"][10] > 0
+
+
+def test_grip_margin():
+    from dataclasses import replace
+
+    from simlib import get_profile
+    from simlib.pytest_replay import grip_margin
+
+    car = VehicleModel(get_profile("four_wheel"), dynamic=True)
+    out = car.step(.002, 1, 0)
+    c = replace(out.contacts[0], mu=.8, normal=10, fx=-3, fy=4)
+    assert grip_margin(c) == (3, .375)
+    assert grip_margin(replace(c, fx=8, fy=0)) == (0, 0)
+    assert grip_margin(replace(c, mu=0)) == (0, 0)
+    unlimited = replace(c, mu=float("inf"))
+    assert grip_margin(unlimited) == (None, None)
+    assert grip_margin(replace(unlimited, normal=0)) == (0, 0)
+    track = Track()
+    track.record(car, .002, replace(out, contacts=(unlimited, *out.contacts[1:])))
+    assert 'null,null' in json.dumps(track.export(), allow_nan=False, separators=(',', ':'))

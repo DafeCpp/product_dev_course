@@ -35,6 +35,17 @@ th:first-child{text-align:left}
 #values td:nth-child(2){color:#ffb454}
 #values td:nth-child(3){color:#cd9aff}
 #values td:last-child{color:#65ccff}
+#spin{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}
+@media(max-width:740px){#spin{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.wheel{background:#142237;border-radius:10px;padding:10px;font-size:13px}
+.wheel div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wheel output{margin-left:auto}
+.wheel small{font-size:12px}
+.dial{width:26px;height:26px;border:3px solid #58738e;border-radius:50%;background:conic-gradient(from -12deg,#fff 24deg,transparent 24deg),radial-gradient(#91aeca 24%,transparent 26%)}
+.wheel .bar{position:relative;height:5px;border-radius:4px;background:#30445e;margin:5px 0 8px;overflow:hidden}
+.bar i{position:absolute;height:100%;background:#65dec9}
+.bar.slip:after{content:'';position:absolute;left:50%;height:100%;width:1px;background:#c1d3e2}
+.bar.slip i{background:#ffb454}
 </style>
 <main>
 <header><h1><b>RC</b> / Повтор тестов</h1><small id="status"></small></header>
@@ -47,6 +58,7 @@ th:first-child{text-align:left}
 </div>
 <canvas id="scene" aria-label="Машина, траектория и силы в осях кузова"></canvas>
 <div id="contacts" hidden>
+<div id="spin"></div>
 <table id="values">
 <thead><tr><th>Колесо</th><th>Fx, Н</th><th>Fy, Н</th><th>Fxy, Н</th><th>Fz, Н</th></tr></thead>
 <tbody></tbody>
@@ -65,8 +77,8 @@ th:first-child{text-align:left}
 <input type="range" min="0" step="1" id="seek" aria-label="Кадр">
 <div class="row"><button id="play">Пуск</button><button id="prev" aria-label="Назад на кадр">−1</button><button id="next" aria-label="Вперёд на кадр">+1</button>
 <output id="clock"></output>
-<select id="rate" aria-label="Скорость повтора"><option value=".1">0,1×</option><option value=".5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
-<footer>Перетащите сцену для поворота камеры. В режиме кузова стрелки показывают силы без тяжести в центре масс. График всегда относится к кузову. Белый пунктир — сумма Fx и Fy. Масштаб стрелок общий для заезда. Геометрия кузова условная.</footer>
+<select id="rate" aria-label="Скорость повтора"><option value=".025">0,025×</option><option value=".1">0,1×</option><option value=".5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
+<footer>Перетащите сцену для поворота камеры. В режиме кузова стрелки показывают силы без тяжести в центре масс. График всегда относится к кузову. Белый пунктир — сумма Fx и Fy. Масштаб стрелок общий для заезда. Геометрия кузова условная. Метка на диске вращается по часовой стрелке при положительных оборотах. Шкала κ от −200 до +200 %. Запас — остаток до предела μFz после Fx и Fy. Для быстрых колёс используйте замедление.</footer>
 </main>
 <script>
 const runs=/*RUNS*/;
@@ -93,10 +105,37 @@ function path(ctx,points,color,width=1,fill=false){
 let preview,animation,frames,peak,duration,yaw=-.72,pitch=.65,drag,playing=false,start;
 const mode=el('mode'),normal=el('normal');
 let wheelPeak,normalPeak;
+function wheelCard(name){
+  const card=document.createElement('div');
+  card.className='wheel';
+  card.innerHTML=`
+    <div><span class="dial"></span><b></b><output></output></div>
+    <div><small>Пробуксовка κ</small><output></output></div>
+    <div class="bar slip"><i></i></div>
+    <div><small>Запас</small><output></output></div>
+    <div class="bar"><i></i></div>`;
+  card.querySelector('b').textContent=name;
+  el('spin').append(card);
+  const [rpm,slip,margin]=card.querySelectorAll('output');
+  const [drift,headroom]=card.querySelectorAll('i');
+  const dial=card.querySelector('.dial');
+  return ([,,,,,,omega,kappa,phase,,remaining,fraction])=>{
+    dial.style.transform='rotate('+phase+'rad)';
+    rpm.textContent=fmt(omega*30/PI,0)+' об/мин';
+    slip.textContent=fmt(kappa*100,1)+' %';
+    drift.style.left=50+min(0,kappa)*25+'%';
+    drift.style.width=Math.abs(kappa)*25+'%';
+    margin.textContent=fraction===null?'Без лимита':fmt(remaining)+' Н · '+fmt(100*fraction,0)+' %';
+    headroom.style.width=(fraction??0)*100+'%';
+    headroom.parentElement.style.visibility=fraction===null?'hidden':'visible';
+  };
+}
+const cards=Object.fromEntries(['FL','FR','RL','RR'].map(name=>[name,wheelCard(name)]));
 function wheelTable(contacts){
   const body=document.querySelector('#values tbody');
   body.replaceChildren();
   for(const [name,[,,,fx,fy,fz]] of Object.entries(contacts)){
+    cards[name](contacts[name]);
     const row=body.insertRow();
     const label=document.createElement('th');
     label.textContent=name;row.append(label);
@@ -143,15 +182,35 @@ function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b,contacts]){
   path(ctx,trace.slice(0,+seek.value+1),'#53dcc8',2.5);
   // Orthographic projection. Draw visible faces from far to near.
   const faces=[];
+  function face(points,color){
+    const depth=points.reduce((sum,[X,Y,Z])=>sum-rotate(X,Y)[1]*cos(tilt)+Z*sin(tilt),0)/points.length;
+    faces.push({depth,points:points.map(project),color});
+  }
+  function tire([x,y,angle,,,,,,phase,radius]){
+    // Local +X is forward. The top of a rolling tire moves along +X.
+    function rim(t,side){
+      const u=radius*sin(t),v=side*.024;
+      return local(x+u*cos(angle)-v*sin(angle),y+u*sin(angle)+v*cos(angle),
+                   radius*(1+cos(t)));
+    }
+    const sides=[-1,1].map(side=>Array.from({length:24},(_,i)=>rim(phase+i*PI/12,side)));
+    for(let i=0;i<24;i++){
+      const j=(i+1)%24;
+      const [a,b]=sides;
+      face([a[i],a[j],b[j],b[i]],i===0?'#fff':i%2?'#253952':'#0a111e');
+    }
+    const side=rotate(-sin(psi+angle),cos(psi+angle))[1]>0?-1:1;
+    const ring=sides[side>0?1:0];
+    const hub=local(x-side*.024*sin(angle),y+side*.024*cos(angle),radius);
+    for(let i=0;i<24;i++){
+      face([hub,ring[i],ring[(i+1)%24]],i===0?'#fff':'#415c78');
+    }
+  }
   function box(cx,cy,z,l,d,height,angle,palette){
     const corners=[[-1,-1],[1,-1],[1,1],[-1,1]];
     const layer=Z=>corners.map(([i,j])=>local(cx+i*l/2*cos(angle)-j*d/2*sin(angle),
       cy+i*l/2*sin(angle)+j*d/2*cos(angle),Z));
     const low=layer(z), high=layer(z+height);
-    function face(points,color){
-      const depth=points.reduce((sum,[X,Y,Z])=>sum-rotate(X,Y)[1]*cos(tilt)+Z*sin(tilt),0)/4;
-      faces.push({depth,points:points.map(project),color});
-    }
     face(high,palette[0]);
     corners.forEach((_,i)=>{
       const j=(i+1)%4;
@@ -161,15 +220,14 @@ function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b,contacts]){
   }
   const body=['#63dece','#188b88','#2da6a0'],dark=['#354861','#101726','#1c2a3c'];
   if(contacts){
-    for(const [wx,wy,angle] of Object.values(contacts)){
-      box(wx,wy,0,.104,.05,.092,angle,dark);
-    }
+    for(const wheel of Object.values(contacts))tire(wheel);
   }else for(const axle of [a,-b])for(const side of [-1,1]){
     box(axle,side*.124,0,.104,.05,.092,axle>0?delta:0,dark);
   }
-  box((a-b)/2,0,.048,a+b+.106,.193,.07,0,body);
-  box(0,0,.119,.19,.158,.044,0,dark);
-  box(-.018,0,.164,.108,.146,.01,0,body);
+  const width=contacts ? 1.5*min(...Object.values(contacts).map(w=>Math.abs(w[1]))) : .193;
+  box((a-b)/2,0,.048,a+b+.106,width,.07,0,body);
+  box(0,0,.119,.19,min(width,.158),.044,0,dark);
+  box(-.018,0,.164,.108,min(width,.146),.01,0,body);
   for(const side of [-1,1]){
     box(a+.029,side*.062,.119,.022,.046,.006,0,['#f5fffa','#aedfde','#aedfde']);
     box(-b-.03,side*.062,.119,.018,.046,.006,0,['#ff7369','#ec4542','#ec4542']);
