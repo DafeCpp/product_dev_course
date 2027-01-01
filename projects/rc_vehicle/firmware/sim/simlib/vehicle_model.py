@@ -9,6 +9,7 @@ import itertools
 import math
 from dataclasses import dataclass, replace
 
+from . import driveline as shaft
 from . import four_wheel, lateral
 from .load_transfer import LoadTransfer
 from .sim_params import SimParams
@@ -66,6 +67,7 @@ class FourWheelOutput(StepOutput):
     evaluations: int = 0
     transfer: LoadTransfer | None = None
     vertical: Response | None = None
+    driveline: shaft.Balance | None = None
     # Only populated on subdivision. Contacts/transfer describe the last leaf.
     substeps: tuple[tuple[float, "FourWheelOutput"], ...] = ()
 
@@ -93,6 +95,23 @@ class VehicleModel:
         self.local_mu: tuple[float, ...] | None = None
         if vesc and not self.p.four_wheel and self.p.wheel_inertia_eq_kg_m2 <= 0:
             raise ValueError("VESC требует wheel_radius_m и wheel_inertia_eq_kg_m2 > 0")
+        self.bench_normals: tuple[float, ...] | None = None
+        if vesc and self.p.longitudinal_ns_m:
+            if vesc.damping_ns_m or vesc.efficiency != 1:
+                raise ValueError(
+                    "Use ideal VESC gearing with mechanical losses in driveline"
+                )
+            if self.p.shaft_4wd and (
+                vesc.pole_pairs != 2
+                or not math.isclose(
+                    vesc.gear_ratio,
+                    shaft.Gears.from_params(self.p).ratio,
+                    rel_tol=1e-12,
+                )
+            ):
+                raise ValueError(
+                    "VESC ratio or pole pairs conflict with Himoto profile"
+                )
         self.vesc = VescDrive(vesc) if vesc else None
         self.lateral_stats: lateral.Diagnostics | None = None
         self.dynamic = dynamic
@@ -158,6 +177,7 @@ class VehicleModel:
         """Reset actuators, contacts and local road overrides, preserving grade."""
         self.state = VehicleState()
         self.vesc = VescDrive(self.vesc.c) if self.vesc else None
+        self.bench_normals = None
         self.local_mu = self.lateral_stats = None
         self._reset_suspension()
         self._wheels_spinning = False
@@ -197,6 +217,8 @@ class VehicleModel:
         if p.four_wheel:
             if len(s.omega) != 4 or not all(map(math.isfinite, s.omega)):
                 raise ValueError("Expected four finite angular velocities")
+            if p.shaft_4wd:
+                shaft.speeds(shaft.Gears.from_params(p), s.omega)
             if self.local_mu is not None and (len(self.local_mu) != 4 or not all(
                     0 <= mu < math.inf for mu in self.local_mu)):
                 raise ValueError("local_mu requires four finite nonnegative values")
@@ -369,9 +391,20 @@ class VehicleModel:
         try:
             self._motor_lag(dt, throttle)
             return self._step_four(dt, throttle, steering, grade)
-        except (four_wheel.ContactConvergenceError, VerticalError):
+        except (
+            four_wheel.ContactConvergenceError,
+            VerticalError,
+            shaft.ContactFailure,
+        ):
             restore()
-            if not (self.p.lateral_load_transfer or self.suspension) or depth >= 3:
+            if (
+                not (
+                    self.p.lateral_load_transfer
+                    or self.suspension
+                    or self.p.longitudinal_ns_m
+                )
+                or depth >= 3
+            ):
                 raise
             # The ESC clock advances only in whole microseconds.
             first_dt = second_dt = dt / 2
@@ -410,10 +443,12 @@ class VehicleModel:
         mu = self.local_mu if self.local_mu is not None else (
             (p.tire_mu if p.tire_mu > 0 else math.inf,) * 4)
         if self.vesc:
-            shaft = four_wheel.weighted(patches, s.omega)
-            # d(shaft)/dt = Tw * sum(w_i²/J_i) for free wheels.
+            carrier = four_wheel.weighted(patches, s.omega)
+            # Free inertia at the carrier. Equal weights on the rigid shaft.
             inertia = p.wheel_inertia_kg_m2 / sum(i.weight**2 for i in patches)
-            torque = self.vesc.step(dt, throttle, shaft, inertia)
+            if p.shaft_4wd:
+                inertia += shaft.common_inertia(p)
+            torque = self.vesc.step(dt, throttle, carrier, inertia)
             damping = self.vesc.c.damping_ns_m
             if self.vesc.c.wheels_up:
                 mu = (0.,) * 4
@@ -439,6 +474,7 @@ class VehicleModel:
             (-grade_accel, self._bank_accel()),
             self._axle_loads,
             vertical,
+            self.bench_normals,
         )
         if result.vertical:
             # Resolve touchdown/liftoff more closely than the modal time step.
@@ -452,7 +488,12 @@ class VehicleModel:
         contacts = result.contacts
         s.v, s.vy, s.r = result.velocity
         s.omega = tuple(i.omega for i in contacts)
-        s.wheel_v = four_wheel.weighted(patches, (i.u for i in contacts))
+        # Shaft telemetry uses the reference radius even when the front
+        # tires differ. Keep local u for contact forces and per-wheel slip.
+        if p.longitudinal_ns_m:
+            s.wheel_v = p.wheel_radius_m * four_wheel.weighted(patches, s.omega)
+        else:
+            s.wheel_v = four_wheel.weighted(patches, (i.u for i in contacts))
         vx = four_wheel.weighted(patches, (i.vx for i in contacts))
         worst = max(contacts, key=lambda i: abs(i.kappa))
         self._advance_pose(dt)
@@ -461,7 +502,7 @@ class VehicleModel:
             fx/p.mass, fy/p.mass, s.r, s.v, delta, s.wheel_v,
             four_wheel.slip(s.wheel_v, vx), mz/p.Iz, contacts,
             abs(worst.kappa), worst.patch.name, result.residual, result.evaluations,
-            result.transfer, result.vertical)
+            result.transfer, result.vertical, result.driveline)
 
     # ── Сцепление (LOS-370) ──────────────────────────────────────────────────
     def _axle_loads(self, drive_accel: float = 0.0) -> tuple[float, float]:

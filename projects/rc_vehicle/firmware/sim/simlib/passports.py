@@ -8,12 +8,12 @@ from dataclasses import fields
 from datetime import date
 from pathlib import Path
 
-from .sim_params import SUSPENSION_FIELDS, SimParams
+from .sim_params import SHAFT_FIELDS, SUSPENSION_FIELDS, SimParams
 from .vesc_config import VescConfig
 
 CATALOG = Path(__file__).parent / "data" / "vehicles"
 # Schema 1 passports cover bicycle and quasi-static four_wheel only.
-SIM = {f.name for f in fields(SimParams)} - SUSPENSION_FIELDS
+SIM = {f.name for f in fields(SimParams)} - SUSPENSION_FIELDS - SHAFT_FIELDS
 ESC = {f.name for f in fields(VescConfig)}
 CONTACT = {"Caf", "Car", "tire_mu", "tire_shape_c"}
 CORNERS = ("FL", "FR", "RL", "RR")
