@@ -374,7 +374,7 @@ def test_dt_convergence():
 def test_common_mode_and_plane_rotation():
     m = VehicleModel(P, True, road=lambda x, y, t, i: bump(t, 0.002, 0.1))
     for _ in range(150):
-        o = m.step(0.002, 0, 0)
+        m.step(0.002, 0, 0)
         assert np.max(abs(np.array(m.motion.q[1:3]))) < 1e-10
     m.slope_rad = 0.0002
     o = m.step(0.002, 0, 0)
