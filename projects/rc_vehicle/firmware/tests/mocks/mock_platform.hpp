@@ -352,6 +352,16 @@ class FakePlatform : public VehicleControlPlatform {
   DriveSpeedProfile GetDriveSpeedProfile() const noexcept override {
     return speed_profile;
   }
+  protection::Profile guard_profile{};
+  protection::Operator guard_operator{};
+  protection::Profile ProtectionProfile() const noexcept override {
+    return guard_profile;
+  }
+  protection::Operator TakeProtectionAction() noexcept override {
+    auto result = guard_operator;
+    guard_operator = {};
+    return result;
+  }
   EnergySnapshot energy{};
   std::optional<EscTelemetry> GetEscTelemetry(EnergySnapshot& out) override {
     out = energy;

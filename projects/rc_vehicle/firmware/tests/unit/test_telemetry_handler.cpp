@@ -610,3 +610,25 @@ TEST(BuildTelemJsonTest, EnergySnapshotOmitsUnknownChargeAndMissingPower) {
   EXPECT_DOUBLE_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(e, "soc")), .75);
   cJSON_Delete(root);
 }
+
+TEST(BuildTelemJsonTest, ProtectionPreservesFirstTripAfterUartLoss) {
+  TelemetrySnapshot s{};
+  s.guard.mode = protection::Mode::Active;
+  s.guard.state = protection::State::Latched;
+  s.guard.first = protection::EscFault;
+  s.guard.reasons = protection::Lost;
+  s.guard.fault = 251;
+  s.guard.sequence = UINT32_MAX;
+  auto json = BuildTelemJson(s);
+  auto* root = cJSON_Parse(json.c_str());
+  ASSERT_NE(root, nullptr);
+  auto* g = cJSON_GetObjectItem(root, "guard");
+  ASSERT_NE(g, nullptr);
+  EXPECT_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(g, "first")),
+            protection::EscFault);
+  EXPECT_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(g, "fault")), 251);
+  EXPECT_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(g, "sequence")),
+            UINT32_MAX);
+  EXPECT_FALSE(cJSON_HasObjectItem(g, "measured"));
+  cJSON_Delete(root);
+}

@@ -691,6 +691,35 @@ std::string BuildTelemJson(const TelemetrySnapshot& snap) {
     w.Int("speed_tick", static_cast<uint8_t>(snap.drive.tick));
     w.EndObject();
   }
+  const auto& g = snap.guard;
+  if (g.mode != protection::Mode::Off) {
+    w.BeginObject("guard");
+    w.Int("mode", static_cast<uint8_t>(g.mode));
+    w.Int("state", static_cast<uint8_t>(g.state));
+    w.Int("revision", g.revision);
+    w.Int("sequence", g.sequence);
+    w.Int("transitions", g.trips);
+    w.Int("neutral_ms", g.neutral_ms);
+    w.Int("suspect_ms", g.suspect_ms);
+    w.Int("reasons", g.reasons);
+    w.Int("first", g.first);
+    w.Int("worst", g.worst);
+    w.Int("first_ms", g.first_ms);
+    w.Int("age", g.age);
+    w.Int("flags", g.flags);
+    w.Int("fault", g.fault);
+    w.Int("channel", g.channel);
+    w.Int("pulse", g.pulse);
+    w.Fixed("forward", g.forward, 3);
+    w.Fixed("reverse", g.reverse, 3);
+    w.Fixed("before", g.before, 3);
+    w.Fixed("after", g.after, 3);
+    if (g.channel) {
+      w.Fixed("measured", g.measured, 2);
+      w.Fixed("threshold", g.threshold, 2);
+    }
+    w.EndObject();
+  }
   if (snap.energy.active) {
     const auto& e = snap.energy;
     const auto& l = e.log;

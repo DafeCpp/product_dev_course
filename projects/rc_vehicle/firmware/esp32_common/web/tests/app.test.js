@@ -8,6 +8,7 @@ import {
     assignEventsToFrames,
     eventParamDesc,
     energyText,
+    guardText,
     formatMotorConfig,
     formatRcChannel,
     parseBinaryLog,
@@ -379,4 +380,31 @@ it('distinguishes no response, idle and known empty battery', () => {
     const text = energyText({...e, flags: 17, watts: 0, soc: 0}, {electrical_valid: true});
     expect(text).toContain('0.00 Вт');
     expect(text).toContain('SOC 0.0%');
+});
+
+it('separates shadow decisions and retained ESC faults', () => {
+    expect(guardText()).toBe('');
+    const text = guardText({mode:1, state:5, flags:32, reasons:16385, first:1024,
+        fault:249, age:210, forward:0, reverse:0, pulse:1500, channel:1, measured:82, threshold:80});
+    for (const token of ['PWM не меняется', 'нагрев FET', 'нет UART', '82 / порог 80 °C',
+        '249 UNKNOWN', 'локальный сброс', 'нет контроля']) expect(text).toContain(token);
+});
+
+it('exports the protection suffix while reading v4 without invented trips', () => {
+    for (const size of [360, 440]) {
+        const bytes = new ArrayBuffer(8 + size);
+        const view = new DataView(bytes);
+        view.setUint32(0, 1, true);
+        view.setUint32(4, size, true);
+        if (size === 440) {
+            view.setUint32(8 + 368, 1024, true);
+            view.setUint32(8 + 420, 1490, true);
+            view.setUint8(8 + 433, 5);
+            view.setUint8(8 + 434, 249);
+        }
+        const [names, values] = parseBinaryLog(bytes).csv.split('\n').map(s => s.split(','));
+        for (const [k,v] of [['first',1024], ['pulse',1490], ['state',5], ['fault',249]]) {
+            expect(values[names.indexOf('guard_' + k)]).toBe(size === 440 ? String(v) : '');
+        }
+    }
 });

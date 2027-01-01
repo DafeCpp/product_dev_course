@@ -37,6 +37,7 @@ idf_component_register(
         "../../common/vehicle_state_estimator.cpp"
         "../../common/drive_speed.cpp"
         "../../common/energy_meter.cpp"
+        "../../common/drive_protection.cpp"
         "../../common/tilt_estimator.cpp"
         "../../common/wheelspin_detector.cpp"
         "../../common/grip_loss_detector.cpp"

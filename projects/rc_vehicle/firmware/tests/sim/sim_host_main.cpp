@@ -119,8 +119,11 @@ rc_vehicle::KidsPreset ParseKidsPreset(std::string_view s) {
 
 int ReplayDriveSpeed();
 int ReplayEnergy();
+int ReplayProtection();
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--protection-replay")
+    return ReplayProtection();
   if (argc == 2 && std::string_view(argv[1]) == "--energy-replay")
     return ReplayEnergy();
   if (argc == 2 && std::string_view(argv[1]) == "--drive-speed-replay")

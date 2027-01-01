@@ -107,6 +107,7 @@ class VehicleControlPlatformEsp32 : public VehicleControlPlatform {
   // RC Input: диагностика (LOS-216)
   [[nodiscard]] std::optional<RcInputStats> GetRcStats() override;
   // ESC: телеметрия VESC по UART (LOS-19)
+  protection::Profile ProtectionProfile() const noexcept override;
   DriveSpeedProfile GetDriveSpeedProfile() const noexcept override;
   [[nodiscard]] std::optional<EscTelemetry> GetEscTelemetry(
       EnergySnapshot&) override;
@@ -126,6 +127,7 @@ class VehicleControlPlatformEsp32 : public VehicleControlPlatform {
   void FeedTaskWdt() noexcept override;
 
  private:
+  protection::Profile protection_profile_{};
   QueueHandle_t cmd_queue_{nullptr};
   Failsafe failsafe_;
   TickType_t last_wake_time_{0};

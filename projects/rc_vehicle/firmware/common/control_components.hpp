@@ -576,6 +576,7 @@ struct TelemetrySnapshot {
   // Телеметрия ESC (LOS-19): только у ESC с обратной связью (VESC по UART)
   DriveSpeedLog drive{};
   EnergySnapshot energy{};
+  protection::Log guard{};
   bool esc_available{false};
   EscTelemetry esc{};
 

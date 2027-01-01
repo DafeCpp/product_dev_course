@@ -138,6 +138,29 @@ const FIELD_OFFSETS = Object.freeze([
     { name: 'pack_origin', off: 356, type: 'u8' },
     { name: 'pack_calibrated', off: 357, type: 'u8' },
     { name: 'soc_source', off: 358, type: 'u8' },
+    { name: 'guard_revision', off: 360, type: 'u32' },
+    { name: 'guard_reasons', off: 364, type: 'u32' },
+    { name: 'guard_first', off: 368, type: 'u32' },
+    { name: 'guard_worst', off: 372, type: 'u32' },
+    { name: 'guard_age', off: 376, type: 'u32' },
+    { name: 'guard_sequence', off: 380, type: 'u32' },
+    { name: 'guard_transitions', off: 384, type: 'u32' },
+    { name: 'guard_first_ms', off: 388, type: 'u32' },
+    { name: 'guard_intent', off: 392, type: 'f32' },
+    { name: 'guard_before', off: 396, type: 'f32' },
+    { name: 'guard_after', off: 400, type: 'f32' },
+    { name: 'guard_forward', off: 404, type: 'f32' },
+    { name: 'guard_reverse', off: 408, type: 'f32' },
+    { name: 'guard_measured', off: 412, type: 'f32' },
+    { name: 'guard_threshold', off: 416, type: 'f32' },
+    { name: 'guard_pulse', off: 420, type: 'u32' },
+    { name: 'guard_neutral_ms', off: 424, type: 'u32' },
+    { name: 'guard_suspect_ms', off: 428, type: 'u32' },
+    { name: 'guard_mode', off: 432, type: 'u8' },
+    { name: 'guard_state', off: 433, type: 'u8' },
+    { name: 'guard_fault', off: 434, type: 'u8' },
+    { name: 'guard_flags', off: 435, type: 'u8' },
+    { name: 'guard_channel', off: 436, type: 'u32' },
 ]);
 
 const MAX_FIELD_END = FIELD_OFFSETS.reduce((maxEnd, field) => {
@@ -311,7 +334,7 @@ export function parseBinaryLog(buffer) {
     const frameCount = view.getUint32(0, true);
     const frameSize = view.getUint32(4, true);
     if (frameCount === 0) throw new LogParseError('Нет данных телеметрии');
-    if (frameSize !== 160 && frameSize !== 224 && frameSize < Math.max(360, MAX_FIELD_END)) {
+    if (frameSize !== 160 && frameSize !== 224 && frameSize !== 360 && frameSize < MAX_FIELD_END) {
         throw new LogParseError('Неподдерживаемый размер кадра: ' + frameSize);
     }
     const framesEnd = sectionEnd(buffer.byteLength, 8, frameCount, frameSize, 'кадров');
@@ -446,6 +469,50 @@ export function formatMotorConfig(cfg) {
 
 // Browser UI is intentionally isolated from the pure exports above. Importing
 // this module in Node must not create timers, touch the DOM, or open WebSockets.
+const guardReasons = [
+    'нагрев FET', 'нагрев мотора', 'просадка', 'перенапряжение', 'ток батареи',
+    'ток мотора', 'мощность', 'обороты вперёд', 'обороты назад', 'возврат энергии',
+    'ошибка ESC', 'недостоверные данные', 'ожидание UART', 'устаревший кадр',
+    'нет UART', 'перезапуск', 'заклинивание', 'обратный старт', 'нет управления',
+    'профиль', 'смена батареи', 'малый заряд', 'журнал блокировки', 'рост температуры',
+    'пропуск кадра'
+];
+const guardUnits = ['°C', '°C', 'В', 'В', 'А', 'А', 'Вт', 'eRPM', 'eRPM'];
+// mc_fault_code from vedderb/bldc release_6_06, datatypes.h
+const faultNames = ['NONE', 'OVER_VOLTAGE', 'UNDER_VOLTAGE', 'DRV',
+    'ABS_OVER_CURRENT', 'OVER_TEMP_FET', 'OVER_TEMP_MOTOR', 'GATE_DRIVER_OVER_VOLTAGE',
+    'GATE_DRIVER_UNDER_VOLTAGE', 'MCU_UNDER_VOLTAGE', 'BOOTING_FROM_WATCHDOG_RESET',
+    'ENCODER_SPI', 'ENCODER_SINCOS_BELOW_MIN_AMPLITUDE', 'ENCODER_SINCOS_ABOVE_MAX_AMPLITUDE',
+    'FLASH_CORRUPTION', 'HIGH_OFFSET_CURRENT_SENSOR_1', 'HIGH_OFFSET_CURRENT_SENSOR_2',
+    'HIGH_OFFSET_CURRENT_SENSOR_3', 'UNBALANCED_CURRENTS', 'BRK', 'RESOLVER_LOT',
+    'RESOLVER_DOS', 'RESOLVER_LOS', 'FLASH_CORRUPTION_APP_CFG', 'FLASH_CORRUPTION_MC_CFG',
+    'ENCODER_NO_MAGNET', 'ENCODER_MAGNET_TOO_STRONG', 'PHASE_FILTER', 'ENCODER_FAULT',
+    'LV_OUTPUT_FAULT'];
+
+export function guardText(g) {
+    if (!g?.mode) return '';
+    const reasons = mask => guardReasons.filter((_, i) => mask & (1 << i)).join(', ') || 'нет';
+    const states = ['нет допуска', 'норма', 'предупреждение', 'ограничение', 'запрет тяги', 'аварийная блокировка'];
+    const lines = [
+        (g.mode === 1 ? 'Наблюдение · PWM не меняется' : 'Активная защита') +
+            (g.flags & 32 ? ' · синтетический профиль' : ''),
+        'ESP32 · ' + states[g.state] + ' · ' + reasons(g.reasons),
+        'Предел + / −  ' + Math.round(100*g.forward) + '% / ' + Math.round(100*g.reverse) +
+            '% · тормоз ' + (g.flags & 1 ? 'доступен' : 'не подтверждён') + ' · PWM ' + g.pulse + ' мкс',
+        'Кадр ' + (g.age === 4294967295 ? 'не получен' : g.age + ' мс') +
+            (g.flags & 2 ? '' : ' · нет контроля температуры мотора')
+    ];
+    if (g.channel) lines.push(reasons(g.channel) + ' · ' + g.measured + ' / порог ' +
+        g.threshold + ' ' + guardUnits[Math.log2(g.channel)]);
+    if (g.first) lines.push('Первое отключение · ' + reasons(g.first) + ' · ' + g.first_ms + ' мс');
+    if (g.fault) lines.push('Первый fault ESC · ' + g.fault + ' ' + (faultNames[g.fault] ?? 'UNKNOWN'));
+    if (g.state === 5) lines.push('Устранить причину, подтвердить покой и нейтраль, затем отдельный локальный сброс');
+    else if (g.state === 4) lines.push('Устранить причины запрета и дождаться свежих кадров');
+    else if (!g.state) lines.push(g.flags & 4 ? 'Требуется допуск' : 'Удерживать нейтраль при исправной связи');
+    else if (g.state === 3) lines.push('Устранить причину и удерживать нейтраль до восстановления');
+    return lines.join('\n');
+}
+
 export function energyText(e, esc, drive) {
     if (!e?.segment) return 'Нет данных VESC · SOC неизвестен';
     const num = (x, digits = 2) => Number.isFinite(x) ? x.toFixed(digits) : '—';
@@ -772,6 +839,7 @@ function connectWebSocket() {
         ws.onerror = (error) => console.error('WS error:', error);
 
         ws.onclose = () => {
+            $('guard-info').textContent = '';
             $('energy-now').textContent = '—';
             $('energy-counters').textContent = '';
             $('energy-data').textContent = 'Связь потеряна · данные устарели';
@@ -1473,6 +1541,7 @@ function updateTelem(data) {
         html += row('Throttle', data.act.throttle?.toFixed(2) ?? 'N/A');
         html += row('Steering', data.act.steering?.toFixed(2) ?? 'N/A');
     }
+    $('guard-info').textContent = guardText(data.guard);
     const display = $('energy-data');
     const power = data.energy?.watts;
     $('energy-now').textContent = Number.isFinite(power) ? power.toFixed(1) + ' Вт' : '—';

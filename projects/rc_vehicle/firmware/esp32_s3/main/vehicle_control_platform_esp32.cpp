@@ -20,6 +20,7 @@
 #include "mag.hpp"
 #include "mag_calibration_nvs.hpp"
 #include "motor_config_nvs.hpp"
+#include "nvs.h"
 #include "pwm_control.hpp"
 #include "rc_input.hpp"
 #include "rc_link_monitor.hpp"  // rc_vehicle::RcLinkEvent, FormatRcLinkEvent
@@ -160,11 +161,39 @@ VehicleControlPlatformEsp32::~VehicleControlPlatformEsp32() {
 // Инициализация
 // ─────────────────────────────────────────────────────────────────────────
 
+namespace {
+// Reserve the entire active session BEFORE arming. A power cut even one
+// instruction after a trip must not depend on a deferred flash write.
+// An unprovisioned, corrupt or dirty record cannot authorize a clean start.
+void SealProtectionSession(protection::Profile& policy) {
+  policy.journal_ready = false;
+  policy.restore_latch = true;
+  nvs_handle_t handle;
+  if (nvs_open("rc_guard", NVS_READWRITE, &handle) != ESP_OK) return;
+  uint32_t clean = 0;
+  bool provisioned = nvs_get_u32(handle, "clean_rev", &clean) == ESP_OK &&
+                     clean == policy.revision;
+  if (nvs_set_u32(handle, "clean_rev", 0) == ESP_OK &&
+      nvs_commit(handle) == ESP_OK) {
+    policy.journal_ready = true;
+    policy.restore_latch = !provisioned;
+  }
+  nvs_close(handle);
+}
+}  // namespace
+
 std::expected<void, PlatformError> VehicleControlPlatformEsp32::InitPwm() {
   // LOS-19: профиль мотора читается один раз при загрузке; нет записи —
   // штатный brushed ESC, как до появления профилей.
   MotorConfig motor = MotorConfig::Defaults(MotorProfile::BrushedPwm);
   (void)motor_config_nvs::Load(motor);
+  // No road-approved battery / PPM combination is available. Synthetic
+  // monitoring is immutable until reboot. Never downgrade active on UART loss.
+  if (motor.profile == MotorProfile::VescPwm) {
+    protection_profile_ = protection::Bench(motor);
+    if (protection_profile_.mode == protection::Mode::Active)
+      SealProtectionSession(protection_profile_);
+  }
   if (motor.profile == MotorProfile::VescPwm && VescUartInit() != 0) {
     // Не фатально: газ идёт по PWM, без UART пропадает только телеметрия.
     Log(LogLevel::Warning, "VESC UART telemetry init failed");
@@ -435,6 +464,11 @@ std::optional<RcCommand> VehicleControlPlatformEsp32::GetRc() {
 
 std::optional<RcInputStats> VehicleControlPlatformEsp32::GetRcStats() {
   return RcInputGetStats();
+}
+
+protection::Profile VehicleControlPlatformEsp32::ProtectionProfile()
+    const noexcept {
+  return protection_profile_;
 }
 
 DriveSpeedProfile VehicleControlPlatformEsp32::GetDriveSpeedProfile()

@@ -57,10 +57,9 @@ inline bool SelectControlSource(const SensorSnapshot& sensors,
 // ═════════════════════════════════════════════════════════════════════════
 
 /** Обновление PWM с ограничением скорости изменения (slew rate). */
-inline void UpdatePwmWithSlewRate(
-    VehicleControlPlatform& platform, uint32_t now_ms, float commanded_throttle,
-    float commanded_steering, float& applied_throttle, float& applied_steering,
-    uint32_t& last_pwm_update, float throttle_trim, float steering_trim,
+inline void ComputePwmWithSlewRate(
+    uint32_t now_ms, float commanded_throttle, float commanded_steering,
+    float& applied_throttle, float& applied_steering, uint32_t& last_pwm_update,
     float slew_throttle_per_sec, float slew_steering_per_sec) {
   if (now_ms - last_pwm_update >= config::PwmConfig::kUpdateIntervalMs) {
     const uint32_t pwm_dt_ms = now_ms - last_pwm_update;
@@ -72,9 +71,6 @@ inline void UpdatePwmWithSlewRate(
     applied_steering = firmware_common::ApplySlewRate(
         commanded_steering, applied_steering, slew_steering_per_sec,
         pwm_dt_ms / 1000.0f);
-
-    platform.SetPwm(applied_throttle + throttle_trim,
-                    applied_steering + steering_trim);
   }
 }
 

@@ -38,10 +38,10 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 MAGIC = b"\x52\x54"  # "RT"
-PACKET_VERSION = 4  # LOS-598
+PACKET_VERSION = 5  # LOS-599
 HEADER_SIZE = 7  # 2 magic + 1 version + 4 seq
-FRAME_SIZE = 360  # sizeof(TelemetryLogFrame), static_assert в telemetry_log.hpp
-PACKET_SIZE = HEADER_SIZE + FRAME_SIZE  # 367 bytes
+FRAME_SIZE = 440  # sizeof(TelemetryLogFrame), static_assert в telemetry_log.hpp
+PACKET_SIZE = HEADER_SIZE + FRAME_SIZE  # 447 bytes
 
 CONTROL_PORT = 5556
 DEFAULT_DATA_PORT = 5555
@@ -150,6 +150,29 @@ FIELDS: list[tuple[str, int, str, int | None]] = [
     ("pack_origin", 356, "u8", None),
     ("pack_calibrated", 357, "u8", None),
     ("soc_source", 358, "u8", None),
+    ("guard_revision", 360, "u32", None),
+    ("guard_reasons", 364, "u32", None),
+    ("guard_first", 368, "u32", None),
+    ("guard_worst", 372, "u32", None),
+    ("guard_age", 376, "u32", None),
+    ("guard_sequence", 380, "u32", None),
+    ("guard_transitions", 384, "u32", None),
+    ("guard_first_ms", 388, "u32", None),
+    ("guard_intent", 392, "f32", None),
+    ("guard_before", 396, "f32", None),
+    ("guard_after", 400, "f32", None),
+    ("guard_forward", 404, "f32", None),
+    ("guard_reverse", 408, "f32", None),
+    ("guard_measured", 412, "f32", None),
+    ("guard_threshold", 416, "f32", None),
+    ("guard_pulse", 420, "u32", None),
+    ("guard_neutral_ms", 424, "u32", None),
+    ("guard_suspect_ms", 428, "u32", None),
+    ("guard_mode", 432, "u8", None),
+    ("guard_state", 433, "u8", None),
+    ("guard_fault", 434, "u8", None),
+    ("guard_flags", 435, "u8", None),
+    ("guard_channel", 436, "u32", None),
 ]
 
 FIELD_NAMES = [name for name, _, _, _ in FIELDS]
@@ -164,7 +187,7 @@ _TYPE_FMT = {"i32": "<i", "u32": "<I", "f32": "<f", "u8": "<B"}
 def decode_frame(frame: bytes) -> tuple:
     """Decode one TelemetryLogFrame (FRAME_SIZE bytes) into FIELD_NAMES order."""
     values = []
-    flags = frame[329] if len(frame) == FRAME_SIZE else 0
+    flags = frame[329] if len(frame) >= 360 else 0
     for name, off, typ, bit in FIELDS:
         if (
             (name == "esc_w" and not flags & 1)
@@ -190,7 +213,7 @@ def decode_packet(data: bytes) -> tuple[int, tuple] | None:
     if data[0:2] != MAGIC:
         return None
     version = data[2]
-    size = {2: 160, 3: 224, PACKET_VERSION: FRAME_SIZE}.get(version)
+    size = {2: 160, 3: 224, 4: 360, PACKET_VERSION: FRAME_SIZE}.get(version)
     if size is None or len(data) != HEADER_SIZE + size:
         return None
     seq = struct.unpack_from("<I", data, 3)[0]
