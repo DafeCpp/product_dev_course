@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .lateral import axle_force
+from .load_transfer import LoadTransfer, distribute
 from .sim_params import SimParams
 
 NAMES = ("FL", "FR", "RL", "RR")
@@ -75,6 +76,7 @@ class Contact:
     fy: float
     torque: float
     mode: str
+    lateral_capacity: float  # remaining after Fx, before applying Fy
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,11 @@ class Solution:
     wrench: tuple[float, float, float]
     residual: float
     evaluations: int
+    transfer: LoadTransfer
+
+
+class ContactConvergenceError(RuntimeError):
+    """Retryable failure of the simultaneous contact solve."""
 
 
 def weighted(patches, values):
@@ -109,7 +116,27 @@ def solve(
     mass = p.wheel_inertia_kg_m2 / radius**2
     v0, y0, r0 = velocity
     gx, gy = gravity
-    rows = tuple(zip(patches, omega, mu, strict=True))
+    rows = tuple(
+        (NAMES.index(patch.name), patch, w, friction)
+        for patch, w, friction in zip(patches, omega, mu, strict=True)
+    )
+
+    # Exact lateral static equilibrium on a pure bank with straight wheels.
+    # At zero slip angle the regularized rolling law would require creep.
+    # Distribute the holding force in proportion to support (zero yaw moment).
+    hold = None
+    if (
+        p.lateral_load_transfer
+        and gy
+        and not gx
+        and not torque
+        and not any(velocity)
+        and not any(omega)
+        and not any(patch.delta for patch in patches)
+    ):
+        nf, nr = axle_loads(0.0)
+        if nf + nr > 0 and min(mu) * (nf + nr) >= abs(p.mass * gy):
+            hold = -p.mass * gy / (nf + nr)
 
     def evaluate(wrench, snapshot=False):
         fx_total, fy_total, mz = map(float, wrench)
@@ -117,15 +144,15 @@ def solve(
         # Backward Euler for the skew-symmetric transport term, also in reverse.
         a = dt * r
         xfree = v0 + dt * (gx + fx_total / p.mass)
-        yfree = y0 + dt * (gy + fy_total / p.mass)
+        yfree = 0.0 if hold is not None else y0 + dt * (gy + fy_total / p.mass)
         v = (xfree + a * yfree) / (1 + a * a)
         y = (yfree - a * xfree) / (1 + a * a)
-        loads = axle_loads(fx_total / p.mass)
+        loads = distribute(p, *axle_loads(fx_total / p.mass), fy_total)
         forces = []
         contacts = []
-        for patch, w, friction in rows:
+        for index, patch, w, friction in rows:
             vx, vy = patch.velocity(v, y, r)
-            normal = loads[0 if patch.x > 0 else 1] / 2
+            normal = loads.normals[index]
             limit = friction * normal if normal > 0 else 0.0
             drive = patch.weight * torque
             drag = patch.weight * damping
@@ -134,7 +161,9 @@ def solve(
             fx = min(limit, max(-limit, demand))
             reserve = math.sqrt(max(0.0, (limit - abs(fx)) * (limit + abs(fx))))
             alpha = math.atan2(-vy, max(abs(vx), 0.1))
-            if p.tire_shape_c and math.isfinite(reserve):
+            if hold is not None:
+                fy = hold * normal
+            elif p.tire_shape_c and math.isfinite(reserve):
                 fy, _ = axle_force(alpha, patch.stiffness, reserve, p.tire_shape_c)
             else:
                 fy = min(reserve, max(-reserve, patch.stiffness * alpha))
@@ -158,13 +187,25 @@ def solve(
                         fy,
                         drive,
                         mode,
+                        reserve,
                     )
                 )
         actual = tuple(map(math.fsum, zip(*forces)))
         error = tuple(x - f for x, f in zip(wrench, actual))
         if snapshot:
+            # Check load consistency against the final rotated forces too.
+            check = distribute(p, *axle_loads(actual[0] / p.mass), actual[1])
+            load_error = max(abs(x - y) for x, y in zip(loads.normals, check.normals))
+            fl, fr, rl, rr = loads.normals
+            moment = (fr - fl) * p.front_track_m / 2 + (rr - rl) * p.rear_track_m / 2
+            balance = abs(moment + loads.residual - check.requested)
             return Solution(
-                (v, y, r), tuple(contacts), actual, max(map(abs, error)), evaluations
+                (v, y, r),
+                tuple(contacts),
+                actual,
+                max(*map(abs, error), load_error, balance),
+                evaluations,
+                loads,
             )
         return error
 
@@ -172,6 +213,8 @@ def solve(
     # Retry from the explicit estimate, then fail visibly rather than apply
     # a non-conservative partial update.
     evaluations = 0
+    if hold is not None:
+        return evaluate((0.0, -p.mass * gy, 0.0), True)
     zero = (0.0, 0.0, 0.0)
     explicit = tuple(-x for x in evaluate(zero))
     for scale in (0.0, 1.0, 0.5, 1.5, -1.0):
@@ -181,4 +224,6 @@ def solve(
         answer = evaluate(result.x, True)
         if math.isfinite(answer.residual) and answer.residual <= TOL:
             return answer
-    raise RuntimeError(f"LOS-590: dt={dt}, wrench residual={answer.residual}")
+    raise ContactConvergenceError(
+        f"LOS-590: dt={dt}, wrench residual={answer.residual}"
+    )

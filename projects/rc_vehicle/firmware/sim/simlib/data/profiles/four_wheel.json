@@ -8,6 +8,8 @@
   },
   "recommended_dynamic": true,
   "params": {
+    "lateral_load_transfer": 0.0,
+    "lateral_moment_front_share": 0.5,
     "four_wheel": 1.0,
     "front_track_m": 0.18,
     "rear_track_m": 0.18,

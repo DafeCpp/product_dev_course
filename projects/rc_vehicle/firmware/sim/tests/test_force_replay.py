@@ -54,3 +54,45 @@ def test_two_cars():
     car = VehicleModel()
     assert first[0][7] == pytest.approx(car.p.mass * car.step(.01, 1, 0).long_accel)
     assert second[0][7] < 0
+
+
+def test_wheel_frame_balance():
+    import math
+
+    from simlib import get_profile
+
+    car = VehicleModel(get_profile("four_wheel"), dynamic=True)
+    car.local_mu = (0, .8, .8, .8)
+    track = Track()
+    for _ in range(50):
+        out = car.step(.002, 1, .6)
+        track.record(car, .002, out)
+
+    frame = json.loads(json.dumps(track.export()))[-1]
+    wheels = frame[12]
+    assert set(wheels) == {"FL", "FR", "RL", "RR"}
+    assert wheels["FL"][2] > wheels["FR"][2] > 0
+    assert wheels["FL"][3:5] == [0, 0]
+    assert wheels["FR"][3] > 0
+    sx = sy = sz = moment = 0.
+    for contact in out.contacts:
+        x, y, angle, fx, fy, normal = wheels[contact.patch.name]
+        assert (x, y) == (contact.patch.x, contact.patch.y)
+        u = math.cos(angle) * fx - math.sin(angle) * fy
+        v = math.sin(angle) * fx + math.cos(angle) * fy
+        sx += u
+        sy += v
+        sz += normal
+        moment += x * v - y * u
+    assert (sx, sy) == pytest.approx(frame[7:9], abs=1e-8)
+    assert moment == pytest.approx(car.p.Iz * out.yaw_accel, abs=1e-8)
+    assert sz == pytest.approx(car.p.mass * car.p.gravity_ms2)
+    track.record(car, 0, car.step(0, 0, 0))
+    assert len(track.export()[-1]) == 12
+
+
+def test_chassis_only_frame():
+    car = VehicleModel()
+    track = Track()
+    track.record(car, .002, car.step(.002, 1, 0))
+    assert len(track.export()[0]) == 12

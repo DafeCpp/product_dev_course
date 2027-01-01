@@ -326,6 +326,8 @@ def test_four_wheel_and_stale_fit():
     v = d["observations"][0]["values"]
     v.update(
         four_wheel=[1, "1"],
+        lateral_load_transfer=[1, "1"],
+        lateral_moment_front_share=[0.6, "1"],
         wheel_inertia_eq_kg_m2=[0, "kg*m2"],
         front_track_m=[0.18, "m"],
         rear_track_m=[0.18, "m"],
@@ -349,7 +351,9 @@ def test_four_wheel_and_stale_fit():
             "inputs_sha256": inputs_hash(d, "road"),
         }
     )
-    assert build(d, "road", "four_wheel")["params"]["four_wheel"] == 1
+    params = build(d, "road", "four_wheel")["params"]
+    assert params["four_wheel"] == params["lateral_load_transfer"] == 1
+    assert params["lateral_moment_front_share"] == 0.6
     v["mass"][0] = 1.7
     with pytest.raises(ValueError, match="устаревшая"):
         build(d, "road", "four_wheel")

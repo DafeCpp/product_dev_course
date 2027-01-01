@@ -31,6 +31,7 @@ def register(unit, names, factor=1):
         FACTOR[name] = factor
 
 
+register("1", "lateral_load_transfer lateral_moment_front_share")
 register("kg", "mass FL FR RL RR wheel_mass battery_mass unsprung_mass")
 register(
     "m",
@@ -199,10 +200,21 @@ def native(name, pair):
             if not math.isclose(value, round(value), abs_tol=1e-10):
                 raise ValueError(name)
             value = round(value)
-        if name in ("four_wheel", "ackermann") and value not in (0, 1):
+        if name in (
+            "four_wheel",
+            "ackermann",
+            "lateral_load_transfer",
+        ) and value not in (0, 1):
             raise ValueError(name)
         if (
-            name in {"drive_front_share", "drive_scale", "brake_scale", "efficiency"}
+            name
+            in {
+                "drive_front_share",
+                "drive_scale",
+                "brake_scale",
+                "efficiency",
+                "lateral_moment_front_share",
+            }
             and value > 1
         ):
             raise ValueError(name)
@@ -465,6 +477,8 @@ def resolve(
         if model == "four_wheel"
         else {"front_track_m", "rear_track_m", "wheel_inertia_kg_m2", "ackermann"}
     )
+    if model == "bicycle":
+        inactive.update(("lateral_load_transfer", "lateral_moment_front_share"))
     # Нули для выключенных входов не являются физическими замерами.
     for name in inactive - records.keys():
         records[name] = {
