@@ -420,3 +420,26 @@ def test_free_turn_vs_shaft_and_convergence():
         z = turn(IDEAL, dt)
         assert z.speed == pytest.approx(ref.speed, rel=0.01)
         assert z.yaw_rate == pytest.approx(ref.yaw_rate, rel=0.01)
+
+
+@pytest.mark.parametrize("shaft", [0, 1])
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_reference_radius_telemetry(shaft, direction):
+    p = replace(IDEAL, shaft_4wd=shaft, front_radius_scale=1.02, drive_front_share=0.7)
+    m = moving(p)
+    m.state.v *= direction
+    m.state.omega = tuple(w * direction for w in m.state.omega)
+    o = m.step(DT, 0, 0)
+    query = m.step(0, 0, 0)
+    assert o.wheel_speed == query.wheel_speed == m.state.wheel_v
+    assert o.slip_ratio == pytest.approx(query.slip_ratio, abs=1e-12)
+    if shaft:
+        assert o.driveline.speed_error == pytest.approx(
+            o.wheel_speed - o.speed, abs=1e-12
+        )
+        assert o.wheel_speed == pytest.approx(
+            p.wheel_radius_m * o.driveline.speeds.carriers[0]
+        )
+    for i, c in enumerate(o.contacts):
+        assert c.u == pytest.approx(c.omega * p.wheel_radius_m * (1.02 if i < 2 else 1))
+        assert c.kappa == pytest.approx(fw.slip(c.u, c.vx))

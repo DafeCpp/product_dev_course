@@ -488,7 +488,12 @@ class VehicleModel:
         contacts = result.contacts
         s.v, s.vy, s.r = result.velocity
         s.omega = tuple(i.omega for i in contacts)
-        s.wheel_v = four_wheel.weighted(patches, (i.u for i in contacts))
+        # Shaft telemetry uses the reference radius even when the front
+        # tires differ. Keep local u for contact forces and per-wheel slip.
+        if p.longitudinal_ns_m:
+            s.wheel_v = p.wheel_radius_m * four_wheel.weighted(patches, s.omega)
+        else:
+            s.wheel_v = four_wheel.weighted(patches, (i.u for i in contacts))
         vx = four_wheel.weighted(patches, (i.vx for i in contacts))
         worst = max(contacts, key=lambda i: abs(i.kappa))
         self._advance_pose(dt)
