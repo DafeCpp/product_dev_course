@@ -438,6 +438,16 @@ python validate_logs.py --fit-road-noise --road-logs log1.csv log2.csv \
 параметрами → подгонка восстанавливает их (детерминированно, без реальных логов).
 Реальный лог можно прогнать через `SIM_VALIDATION_LOG=path pytest -k real_log`.
 
+### Сравнение 500/500 и 2000/500 Гц на реальных записях (LOS-587)
+
+`python -m reports.ride_validation /path/to/los32` воспроизводит четыре
+исходных CSV из [LOS-32](https://linear.app/lostpointer/issue/LOS-32)
+на одном профиле default без подгонки. Формат и знаки IMU относятся к
+прошивке 18 июля 2026 года. В [отчёте](reports/los-587.md) приведены
+синхронизация, графики, ошибки, влияние задержки и стоимость расчёта.
+Команда `python -m pytest -q tests/test_ride_validation.py` проверяет
+сопоставление отсчётов без внешних файлов.
+
 ## Профили параметров (FW-S2.9)
 
 `simlib/profiles.py` — именованные наборы `SimParams`. Источник истины — JSON в
