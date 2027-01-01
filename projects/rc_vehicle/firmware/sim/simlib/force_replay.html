@@ -51,6 +51,9 @@ th:first-child{text-align:left}
 #circle-key{margin-bottom:10px}
 #circle-key small{flex:1;min-width:190px}
 #circle-key label{white-space:nowrap}
+#grip-key{margin-bottom:10px;font-size:13px;color:#afc0d3}
+#grip-key span{white-space:nowrap}
+.wheel .usage{margin:0 0 6px}
 </style>
 <main>
 <header><h1><b>RC</b> / Повтор тестов</h1><small id="status"></small></header>
@@ -65,12 +68,13 @@ th:first-child{text-align:left}
 <div id="contacts" hidden>
 <div class="row" id="circle-key">
   <small>Круги трения · контур — предел μFz, белая стрелка — сила в пятне контакта.
-  <span style="color:#e6adff">След</span> тускнеет от новых точек к старым.</small>
+  Цвет следа показывает использование сцепления. Старые участки тускнеют.</small>
   <label>След <select id="trail">
     <option value="0">Выкл.</option><option value="1">1 с</option>
     <option value="3" selected>3 с</option><option value="5">5 с</option>
   </select></label>
 </div>
+<div class="row" id="grip-key" aria-label="Использование сцепления"></div>
 <div id="spin"></div>
 <table id="values">
 <thead><tr><th>Колесо</th><th>Fx, Н</th><th>Fy, Н</th><th>Fxy, Н</th><th>Fz, Н</th></tr></thead>
@@ -120,35 +124,72 @@ const mode=el('mode'),normal=el('normal');
 let wheelPeak,normalPeak,circlePeak;
 const trail=el('trail');
 const trailBands=12;
+const gripScale=[
+  {from:0,color:'#58baff',label:'< 50 %'},
+  {from:.5,color:'#55e4ac',label:'от 50 до 80 %'},
+  {from:.8,color:'#ffdb57',label:'от 80 до 95 %'},
+  {from:.95,color:'#ff707a',label:'≥ 95 %'},
+];
+const unknownGrip={color:'#a9b5ca',label:'не определено'};
+for(const entry of [...gripScale,unknownGrip]){
+  const item=document.createElement('span');
+  item.style.color=entry.color;
+  item.textContent='━ '+entry.label;
+  el('grip-key').append(item);
+}
+function utilization(fx,fy,limit){
+  return limit>0?hypot(fx,fy)/limit:null;
+}
+function gripColor(ratio){
+  if(ratio===null)return unknownGrip.color;
+  for(let i=gripScale.length-1;i>=0;i--){
+    if(ratio>=gripScale[i].from)return gripScale[i].color;
+  }
+}
 function forceTrail(svg,name){
-  // Separate paths give a time fade even when a maneuver doubles back.
   const layer=svg.querySelector('.trail');
-  const paths=Array.from({length:trailBands},(_,age)=>{
-    const segment=document.createElementNS(svg.namespaceURI,'path');
-    segment.setAttribute('opacity',1-.85*age/(trailBands-1));
-    layer.prepend(segment);
-    return segment;
-  });
   return (rows,index,seconds,peak)=>{
     const now=rows[index][0];
     const span=Math.min(seconds,now-rows[0][0]);
-    const lines=Array(trailBands).fill('');
-    let previous='',band=-1;
-    // Use recorded time, never playback time. Stop at a missing contact.
-    for(let i=index;seconds>0 && i>=0;i--){
-      const age=now-rows[i][0];
-      const wheel=rows[i][12]?.[name];
-      if(age>seconds || !wheel)break;
+    let first=index;
+    while(seconds>0 && first>0 && now-rows[first-1][0]<=seconds && rows[first-1][12]?.[name]){
+      first--;
+    }
+    // Draw in chronological order so the latest pass wins at crossings.
+    // Reuse a path for consecutive segments of equal color and opacity.
+    let count=0,line='',band=-1,color='';
+    function flush(){
+      if(!line)return;
+      let path=layer.children[count++];
+      if(!path){
+        path=document.createElementNS(svg.namespaceURI,'path');
+        layer.append(path);
+      }
+      path.setAttribute('stroke',color);
+      path.setAttribute('opacity',1-.7*band/(trailBands-1));
+      path.setAttribute('d',line);
+    }
+    let previous='';
+    for(let i=first;i<=index;i++){
+      const wheel=rows[i][12][name];
       const point=(wheel[3]/peak*62).toFixed(2)+' '+(-wheel[4]/peak*62).toFixed(2);
-      const next=span>0?min(trailBands-1,Math.floor(age/span*trailBands)):0;
       if(previous && point!==previous){
-        if(next!==band)lines[next]+='M'+previous;
-        lines[next]+='L'+point;
-        band=next;
+        const age=now-rows[i][0];
+        const next=span>0?min(trailBands-1,Math.floor(age/span*trailBands)):0;
+        // The end of each segment has its own historical friction limit.
+        const tint=gripColor(utilization(wheel[3],wheel[4],wheel[12]));
+        if(next!==band || tint!==color){
+          flush();
+          line='M'+previous;
+          band=next;
+          color=tint;
+        }
+        line+='L'+point;
       }
       previous=point;
     }
-    paths.forEach((path,i)=>path.setAttribute('d',lines[i]));
+    flush();
+    while(layer.childElementCount>count)layer.lastElementChild.remove();
   };
 }
 function frictionCircle(card,name){
@@ -160,8 +201,12 @@ function frictionCircle(card,name){
   const arrow=svg.querySelector('.arrow');
   const caption=card.querySelector('.limit');
   const value=caption.querySelector('span');
+  const usage=card.querySelector('.usage span');
   return (fx,fy,limit)=>{
     updateTrail(frames,+seek.value,+trail.value,circlePeak);
+    const ratio=utilization(fx,fy,limit);
+    usage.style.color=gripColor(ratio);
+    usage.textContent=ratio===null?'—':fmt(100*ratio,1)+' %';
     // Wheel-local axes. Invert Fy only when converting to screen coordinates.
     const x=fx/circlePeak*62,y=-fy/circlePeak*62;
     const length=hypot(x,y);
@@ -192,12 +237,13 @@ function wheelCard(name){
         <text x="71" y="4" fill="#ffb454">Fx</text>
         <text x="5" y="-65" fill="#cd9aff">Fy</text>
       </g>
-      <g class="trail" fill="none" stroke="#e6adff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <g class="trail" fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
       <path class="components" fill="none" stroke="#9bb6cb" stroke-dasharray="3 3"/>
       <path class="arrow" fill="none" stroke="#f4faff" stroke-width="2.6" stroke-linejoin="round"/>
       <circle r="2.6" fill="#f4faff"/>
       <path class="no-grip" d="M-5 -5L5 5M-5 5L5 -5" stroke="#ff837b" stroke-width="2"/>
     </svg>
+    <div class="usage"><small>Использовано</small><span style="margin-left:auto"></span></div>
     <div class="limit"><small>Предел</small><span style="margin-left:auto"></span></div>
     <div><small>Пробуксовка κ</small><output></output></div>
     <div class="bar slip"><i></i></div>

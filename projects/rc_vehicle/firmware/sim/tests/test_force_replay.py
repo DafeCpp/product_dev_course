@@ -175,6 +175,18 @@ def test_force_trails_in_browser():
     # Uneven sampling. The point at t=1 is exactly on the 3 s boundary.
     data = [run([frame(t, x) for t, x in [(0, 9), (1, 2), (3.5, 3), (4, 4), (5, 8)]]),
             run([frame(0, 7), frame(1, 0)[:12], frame(2, 5), frame(3, 6)])]
+    # Same force magnitude on all wheels, different limits in each frame.
+    samples = []
+    for i, limit in enumerate([20, 20, 20, 20, 0, None, 100]):
+        row = frame(i / 10, 0)
+        for name, wheel in row[12].items():
+            wheel[3] = [0, 9, 10, 16, 0, 4, 19][i]
+            if i == 6:
+                wheel[3:5] = [-11.4, 15.2]
+            wheel[12] = {"FL": limit, "RL": 20}.get(name, 100)
+        samples.append(row)
+    data.append(run(samples))
+
     with playwright.sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=chromium)
         page = browser.new_page()
@@ -205,4 +217,22 @@ def test_force_trails_in_browser():
         assert not any(trails())
         page.click("#next")
         assert "5.00" in trails()[0] and "7.00" not in trails()[0]
+        page.select_option("#test", index=2)
+        page.locator("#seek").press("End")
+
+        def colors(index):
+            return page.locator(".trail").nth(index).locator("path").evaluate_all(
+                "paths => paths.map(path => path.getAttribute('stroke'))"
+            )
+
+        blue, green, yellow, red, gray = "#58baff", "#55e4ac", "#ffdb57", "#ff707a", "#a9b5ca"
+        assert colors(0) == [blue, green, yellow, gray, gray, blue]
+        assert set(colors(1)) == {blue}
+        assert colors(2)[-1] == red
+        assert page.locator(".usage span").first.inner_text() == "19,0 %"
+        page.click("#prev")
+        assert page.locator(".usage span").first.inner_text() == "—"
+        assert colors(0)[-1] == gray
+        page.click("#prev")
+        assert page.locator(".usage span").first.inner_text() == "—"
         browser.close()
