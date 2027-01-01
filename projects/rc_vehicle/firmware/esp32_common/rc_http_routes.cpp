@@ -1,5 +1,8 @@
 #include "rc_http_routes.hpp"
 
+#include <memory>
+#include <new>
+
 #include "crash_logger.hpp"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -97,6 +100,16 @@ static esp_err_t log_bin_handler(httpd_req_t* req) {
     }
   } snapshot_export;
 
+  // 32 v4 frames need 11,520 bytes, larger than the HTTP task stack.
+  // Reserve the export batch before freezing the ring so allocation latency
+  // cannot use up the first frames' overwrite margin.
+  constexpr size_t kFrameBatch = 32;
+  std::unique_ptr<TelemetryLogFrame[]> storage(
+      new (std::nothrow) TelemetryLogFrame[kFrameBatch]);
+  if (!storage)
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Log export buffer unavailable");
+  auto* frame_batch = storage.get();
   size_t frame_count = 0;
   TelemetryLogFrame tail_frame{};
   size_t snapshot_count = 0;
@@ -109,8 +122,7 @@ static esp_err_t log_bin_handler(httpd_req_t* req) {
 
   // The first frozen frames have no overwrite slack in a full ring. Copy them
   // before snapshot scanning or any network operation.
-  constexpr size_t kFrameBatch = 32;
-  TelemetryLogFrame frame_batch[kFrameBatch];
+
   const size_t initial_frame_count = std::min(frame_count, kFrameBatch);
   if (initial_frame_count > 0 &&
       VehicleControlCopyLogExportFrames(0, frame_batch, initial_frame_count) !=

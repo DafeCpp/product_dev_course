@@ -2,12 +2,15 @@
 
 #include <cstdint>
 
+#include "battery_profiles.hpp"
 #include "config.hpp"
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "vesc_protocol.hpp"
 
 static const char* TAG = "vesc_uart";
@@ -23,24 +26,87 @@ static int64_t s_last_us = 0;  // 0 — ответов ещё не было
 static bool s_started = false;
 static uint32_t s_session = 0;
 
-static void PollOnce(rc_vehicle::vesc::PacketParser& parser) {
+namespace {
+using namespace rc_vehicle;
+EnergyMeter meter;
+EnergySnapshot published;
+uint32_t boot_id;
+struct Command {
+  bool reset;
+  const PackProfile* profile;
+  std::optional<float> initial;
+};
+std::optional<Command> pending;
+
+void Publish(EscTelemetry* f) {
+  const uint64_t now = esp_timer_get_time();
+  meter.Update(now, f);
+  taskENTER_CRITICAL(&s_lock);
+  if (f) {
+    s_last = *f;
+    s_last_us = f->rx_us;
+  }
+  published = meter.Snapshot();
+  published.log.boot = boot_id;
+  taskEXIT_CRITICAL(&s_lock);
+}
+
+// Diagnostic only. A reboot cannot prove that the same pack is connected.
+void CheckpointTask(void*) {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(300000));
+    taskENTER_CRITICAL(&s_lock);
+    auto log = published.log;
+    taskEXIT_CRITICAL(&s_lock);
+    if (!log.segment) continue;
+    nvs_handle_t handle;
+    auto err = nvs_open("energy", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+      err = nvs_set_blob(handle, "trip_v1", &log, sizeof(log));
+      if (err == ESP_OK) err = nvs_commit(handle);
+      nvs_close(handle);
+    }
+    if (err != ESP_OK)
+      ESP_LOGW(TAG, "energy checkpoint: %s", esp_err_to_name(err));
+  }
+}
+}  // namespace
+
+bool VescTripCommand(bool reset, uint32_t pack, std::optional<float> soc) {
+  if (!s_started || (soc && (!(*soc >= 0 && *soc <= 1) || !pack))) return false;
+  const rc_vehicle::PackProfile* p = nullptr;
+  for (const auto& item : rc_vehicle::kBatteryProfiles)
+    if (item.id == pack) {
+      if (p || !item.Valid() || item.origin == rc_vehicle::Origin::Synthetic)
+        return false;
+      p = &item;
+    }
+  if (pack && !p) return false;
+  taskENTER_CRITICAL(&s_lock);
+  bool ok = !pending.has_value();
+  if (ok) pending = Command{reset, p, soc};
+  taskEXIT_CRITICAL(&s_lock);
+  return ok;
+}
+
+static bool PollOnce(rc_vehicle::vesc::PacketParser& parser) {
   uint8_t req[8];
   const size_t req_len = rc_vehicle::vesc::BuildGetValuesRequest(req);
-  if (req_len == 0) return;
+  if (req_len == 0) return false;
 
   // Хвост прошлого ответа (пришёл после таймаута) не должен склеиться с новым.
   uart_flush_input(kPort);
   parser.Reset();
   const int64_t request_us = esp_timer_get_time();
   if (uart_write_bytes(kPort, req, req_len) != static_cast<int>(req_len))
-    return;
+    return false;
 
   const int64_t deadline_us =
       esp_timer_get_time() + static_cast<int64_t>(kResponseTimeoutMs) * 1000;
   uint8_t buf[64];
   while (true) {
     const int64_t left_us = deadline_us - esp_timer_get_time();
-    if (left_us <= 0) return;
+    if (left_us <= 0) return false;
     const TickType_t ticks =
         pdMS_TO_TICKS(static_cast<uint32_t>(left_us / 1000) + 1);
     const int n = uart_read_bytes(kPort, buf, sizeof(buf), ticks);
@@ -48,21 +114,22 @@ static void PollOnce(rc_vehicle::vesc::PacketParser& parser) {
     for (int i = 0; i < n; ++i) {
       const auto payload = parser.Feed(buf[i]);
       if (!payload) continue;
-      const auto telem = rc_vehicle::vesc::ParseGetValues(*payload);
+      auto telem = rc_vehicle::vesc::ParseGetValues(*payload);
       if (!telem) continue;  // чужой пакет — ждём свой до дедлайна
       const int64_t now_us = esp_timer_get_time();
-      taskENTER_CRITICAL(&s_lock);
-      const uint32_t sequence = s_last.sequence + 1;
-      s_last = *telem;
-      s_last.sequence = sequence;
-      s_last.session = s_session;
-      s_last.rx_us = now_us;
-      s_last.rtt_us = static_cast<uint32_t>(now_us - request_us);
-      s_last_us = now_us;
-      taskEXIT_CRITICAL(&s_lock);
-      return;
+      telem->sequence = s_last.sequence + 1;
+      telem->session = s_session;
+      telem->rx_us = now_us;
+      telem->rtt_us = now_us - request_us;
+      telem->motor_sensor = rc_vehicle::kMotorThermistorInstalled;
+      telem->motor_temp_valid =
+          telem->motor_sensor && rc_vehicle::kMotorThermistorVerified &&
+          telem->temp_motor_c >= -40 && telem->temp_motor_c <= 200;
+      Publish(&*telem);
+      return true;
     }
   }
+  return false;
 }
 
 static void VescPollTask(void* arg) {
@@ -74,11 +141,28 @@ static void VescPollTask(void* arg) {
   s_last = {};
   s_last_us = 0;
   taskEXIT_CRITICAL(&s_lock);
+  boot_id = esp_random();
+  meter.Start(esp_timer_get_time());
   TickType_t last_wake = xTaskGetTickCount();
   uint32_t polls = 0;
   for (;;) {
     vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(VESC_POLL_INTERVAL_MS));
-    PollOnce(parser);
+    taskENTER_CRITICAL(&s_lock);
+    auto cmd = pending;
+    pending.reset();
+    taskEXIT_CRITICAL(&s_lock);
+    if (cmd) {
+      auto now = esp_timer_get_time();
+      if (cmd->reset)
+        meter.ResetTrip(now);
+      else {
+        meter.End(now);
+        meter.Start(now, cmd->profile, cmd->initial);
+      }
+      // Publish with the next poll result. A statistics command must never
+      // invalidate the rotor sample used by the control loop.
+    }
+    if (!PollOnce(parser)) Publish(nullptr);
     // Раз в ~10 с — счётчик битых кадров: помогает отличить помехи на линии
     // от неподключённого/неверно настроенного VESC (тогда ответов нет вовсе).
     if (++polls % (10000 / VESC_POLL_INTERVAL_MS) == 0 &&
@@ -117,13 +201,16 @@ int VescUartInit(void) {
   }
 
   // core 0, низкий приоритет: не конкурирует с control loop на core 1.
-  if (xTaskCreatePinnedToCore(&VescPollTask, "vesc_poll", 3072, nullptr, 3,
+  if (xTaskCreatePinnedToCore(&VescPollTask, "vesc_poll", 5120, nullptr, 3,
                               nullptr, 0) != pdPASS) {
     ESP_LOGE(TAG, "Failed to create poll task");
     uart_driver_delete(kPort);
     return -1;
   }
 
+  if (xTaskCreatePinnedToCore(CheckpointTask, "energy_nvs", 4096, nullptr, 1,
+                              nullptr, 0) != pdPASS)
+    ESP_LOGW(TAG, "energy checkpoints disabled");
   s_started = true;
   ESP_LOGI(TAG, "VESC telemetry: UART%d %d baud, TX=%d RX=%d, every %d ms",
            (int)kPort, VESC_UART_BAUD, (int)VESC_UART_TX_PIN,
@@ -131,17 +218,25 @@ int VescUartInit(void) {
   return 0;
 }
 
-std::optional<rc_vehicle::EscTelemetry> VescUartGetTelemetry(void) {
+std::optional<rc_vehicle::EscTelemetry> VescUartGetTelemetry(
+    rc_vehicle::EnergySnapshot& energy) {
   if (!s_started) return std::nullopt;
 
   taskENTER_CRITICAL(&s_lock);
+  energy = published;
   const rc_vehicle::EscTelemetry last = s_last;
   const int64_t last_us = s_last_us;
   taskEXIT_CRITICAL(&s_lock);
 
   if (last_us == 0) return std::nullopt;
   const int64_t age_ms = (esp_timer_get_time() - last_us) / 1000;
-  if (age_ms > VESC_TELEM_STALE_MS) return std::nullopt;
+  energy.age_ms = age_ms;
+  if (age_ms > VESC_TELEM_STALE_MS) {
+    energy.log.flags &= ~rc_vehicle::Electrical;
+    energy.log.quality = static_cast<uint8_t>(rc_vehicle::EnergyQuality::Stale);
+    energy.log.reason = static_cast<uint8_t>(rc_vehicle::EnergyReason::Timeout);
+    return std::nullopt;
+  }
 
   rc_vehicle::EscTelemetry out = last;
   out.age_ms = static_cast<uint32_t>(age_ms);

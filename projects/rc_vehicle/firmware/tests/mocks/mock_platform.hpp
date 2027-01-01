@@ -352,11 +352,14 @@ class FakePlatform : public VehicleControlPlatform {
   DriveSpeedProfile GetDriveSpeedProfile() const noexcept override {
     return speed_profile;
   }
-  std::optional<EscTelemetry> GetEscTelemetry() override {
+  EnergySnapshot energy{};
+  std::optional<EscTelemetry> GetEscTelemetry(EnergySnapshot& out) override {
+    out = energy;
     ++esc_reads;
     return esc_;
   }
-  /** Телеметрия ESC, которую вернёт GetEscTelemetry() (LOS-19). */
+  /** Телеметрия ESC, которую вернёт GetEscTelemetry(EnergySnapshot&) (LOS-19).
+   */
   void SetEscTelemetry(std::optional<EscTelemetry> esc) { esc_ = esc; }
 
   void PublishRcLinkEvent(const RcLinkEvent& evt) override {

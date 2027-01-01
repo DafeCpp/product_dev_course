@@ -151,6 +151,7 @@ extern "C" void app_main(void) {
                               rc_vehicle::HandleResetHeadingRef);
   g_command_registry.Register("get_motor_config",
                               rc_vehicle::HandleGetMotorConfig);
+  g_command_registry.Register("energy_trip", rc_vehicle::HandleEnergy);
   g_command_registry.Register("set_motor_config",
                               rc_vehicle::HandleSetMotorConfig);
   ESP_LOGI(TAG, "Registered %zu command handlers",

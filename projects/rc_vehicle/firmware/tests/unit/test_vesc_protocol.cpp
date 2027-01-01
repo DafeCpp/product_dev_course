@@ -157,6 +157,12 @@ TEST(VescProtocol, ParserAcceptsLongFrameFormat) {
 TEST(VescProtocol, ParseGetValuesFields) {
   const auto t = vesc::ParseGetValues(MakeGetValues());
   ASSERT_TRUE(t.has_value());
+  EXPECT_FLOAT_EQ(t->avg_id, 1.11f);
+  EXPECT_FLOAT_EQ(t->avg_iq, 2.22f);
+  EXPECT_EQ(t->tachometer_abs, 1000000);
+  EXPECT_TRUE(t->electrical_valid);
+  EXPECT_FALSE(t->motor_temp_valid);
+  EXPECT_EQ(t->counters, (std::array<int32_t, 4>{1, 2, 3, 4}));
   EXPECT_FLOAT_EQ(t->temp_fet_c, 41.2f);
   EXPECT_FLOAT_EQ(t->temp_motor_c, -0.5f);
   EXPECT_FLOAT_EQ(t->motor_current_a, 12.34f);

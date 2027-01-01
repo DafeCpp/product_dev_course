@@ -14,6 +14,7 @@ from . import four_wheel, lateral
 from .load_transfer import LoadTransfer
 from .sim_params import SimParams
 from .suspension import Motion, Response, Road, Suspension, VerticalError
+from .battery import Battery
 from .vesc import VescDrive
 from .vesc_config import VescConfig
 from .wheel_contact import solve_contact
@@ -75,7 +76,8 @@ class FourWheelOutput(StepOutput):
 class VehicleModel:
     def __init__(self, params: SimParams | None = None, dynamic: bool = False,
                  slope_deg: float = 0.0, bank_deg: float = 0.0,
-                 *, vesc: VescConfig | None = None, road: Road | None = None):
+                 *, vesc: VescConfig | None = None, road: Road | None = None,
+                 battery: Battery | None = None):
         """slope_deg: продольный уклон (LOS-367), >0 — подъём в гору.
 
         Здесь — только физика скорости (тяжесть вдоль склона); реакцию опоры
@@ -88,6 +90,8 @@ class VehicleModel:
         включает эту реакцию, как её меряет акселерометр. Уклон, как и
         продольный, задан в СК корпуса и от курса не зависит.
         """
+        if battery and not vesc:
+            raise ValueError("Dynamic battery requires VESC")
         self.p = params or SimParams()
         self.p.validate_geometry()
         if self.p.four_wheel and not dynamic:
@@ -113,7 +117,7 @@ class VehicleModel:
                 raise ValueError(
                     "VESC ratio or pole pairs conflict with shaft profile"
                 )
-        self.vesc = VescDrive(vesc) if vesc else None
+        self.vesc = VescDrive(vesc, battery) if vesc else None
         self.lateral_stats: lateral.Diagnostics | None = None
         self.dynamic = dynamic
         self.state = VehicleState()
@@ -177,7 +181,7 @@ class VehicleModel:
     def reset(self) -> None:
         """Reset actuators, contacts and local road overrides, preserving grade."""
         self.state = VehicleState()
-        self.vesc = VescDrive(self.vesc.c) if self.vesc else None
+        self.vesc = VescDrive(self.vesc.c, self.vesc.initial_battery) if self.vesc else None
         self.bench_normals = None
         self.local_mu = self.lateral_stats = None
         self._reset_suspension()

@@ -99,10 +99,49 @@ const FIELD_OFFSETS = Object.freeze([
     { name: 'speed_source', off: 221, type: 'u8' },
     { name: 'speed_reason', off: 222, type: 'u8' },
     { name: 'speed_tick', off: 223, type: 'u8' },
+    { name: 'esc_session', off: 224, type: 'u32' },
+    { name: 'esc_rx_us_lo', off: 228, type: 'u32' },
+    { name: 'esc_rx_us_hi', off: 232, type: 'u32' },
+    { name: 'esc_tachometer', off: 236, type: 'i32' },
+    { name: 'esc_tachometer_abs', off: 240, type: 'i32' },
+    { name: 'esc_avg_id', off: 244, type: 'f32' },
+    { name: 'esc_avg_iq', off: 248, type: 'f32' },
+    { name: 'esc_t_motor', off: 252, type: 'f32' },
+    { name: 'esc_ah_ticks', off: 256, type: 'i32' },
+    { name: 'esc_ah_charged_ticks', off: 260, type: 'i32' },
+    { name: 'esc_wh_ticks', off: 264, type: 'i32' },
+    { name: 'esc_wh_charged_ticks', off: 268, type: 'i32' },
+    { name: 'pack_id', off: 272, type: 'u32' },
+    { name: 'pack_revision', off: 276, type: 'u32' },
+    { name: 'energy_trip', off: 280, type: 'u32' },
+    { name: 'energy_segment', off: 284, type: 'u32' },
+    { name: 'esc_w', off: 288, type: 'f32' },
+    { name: 'out_ah', off: 292, type: 'f32' },
+    { name: 'in_ah', off: 296, type: 'f32' },
+    { name: 'out_wh', off: 300, type: 'f32' },
+    { name: 'in_wh', off: 304, type: 'f32' },
+    { name: 'pack_soc', off: 308, type: 'f32' },
+    { name: 'pack_reserve_wh', off: 312, type: 'f32' },
+    { name: 'pack_sag_v', off: 316, type: 'f32' },
+    { name: 'covered_s', off: 320, type: 'f32' },
+    { name: 'missing_s', off: 324, type: 'f32' },
+    { name: 'energy_version', off: 328, type: 'u8' },
+    { name: 'energy_flags', off: 329, type: 'u8' },
+    { name: 'energy_quality', off: 330, type: 'u8' },
+    { name: 'energy_reason', off: 331, type: 'u8' },
+    { name: 'esc_out_ah', off: 332, type: 'f32' },
+    { name: 'esc_in_ah', off: 336, type: 'f32' },
+    { name: 'esc_out_wh', off: 340, type: 'f32' },
+    { name: 'esc_in_wh', off: 344, type: 'f32' },
+    { name: 'energy_boot', off: 348, type: 'u32' },
+    { name: 'pack_remaining_ah', off: 352, type: 'f32' },
+    { name: 'pack_origin', off: 356, type: 'u8' },
+    { name: 'pack_calibrated', off: 357, type: 'u8' },
+    { name: 'soc_source', off: 358, type: 'u8' },
 ]);
 
 const MAX_FIELD_END = FIELD_OFFSETS.reduce((maxEnd, field) => {
-    const size = (field.type === 'u32' || field.type === 'f32') ? 4 : 1;
+    const size = field.type === 'u8' ? 1 : 4;
     return Math.max(maxEnd, field.off + size);
 }, 0);
 
@@ -272,7 +311,7 @@ export function parseBinaryLog(buffer) {
     const frameCount = view.getUint32(0, true);
     const frameSize = view.getUint32(4, true);
     if (frameCount === 0) throw new LogParseError('Нет данных телеметрии');
-    if (frameSize !== 160 && frameSize < MAX_FIELD_END) {
+    if (frameSize !== 160 && frameSize !== 224 && frameSize < Math.max(360, MAX_FIELD_END)) {
         throw new LogParseError('Неподдерживаемый размер кадра: ' + frameSize);
     }
     const framesEnd = sectionEnd(buffer.byteLength, 8, frameCount, frameSize, 'кадров');
@@ -346,9 +385,14 @@ export function parseBinaryLog(buffer) {
     const frames = [];
     for (let index = 0; index < frameCount; index++) {
         const base = 8 + index * frameSize;
+        const flags = frameSize >= 360 ? view.getUint8(base + 329) : 0;
         frames.push(FIELD_OFFSETS.map(field => {
+            if (field.name === 'esc_w' && !(flags & 1)) return '';
+            if (['pack_soc', 'pack_reserve_wh', 'pack_remaining_ah'].includes(field.name) && !(flags & 16)) return '';
+            if (field.name === 'pack_sag_v' && (flags & 17) !== 17) return '';
             if (field.off >= frameSize) return ''; // v2 lacks rotor timestamps
             const offset = base + field.off;
+            if (field.type === 'i32') return view.getInt32(offset, true);
             if (field.type === 'u32') return view.getUint32(offset, true);
             if (field.type === 'u8') {
                 const byte = view.getUint8(offset);
@@ -402,6 +446,50 @@ export function formatMotorConfig(cfg) {
 
 // Browser UI is intentionally isolated from the pure exports above. Importing
 // this module in Node must not create timers, touch the DOM, or open WebSockets.
+export function energyText(e, esc, drive) {
+    if (!e?.segment) return 'Нет данных VESC · SOC неизвестен';
+    const num = (x, digits = 2) => Number.isFinite(x) ? x.toFixed(digits) : '—';
+    const status = ['Нет данных', 'Только расход', 'Оценка', 'Калибровано', 'Данные устарели'];
+    const reasons = ['Старт', 'Приём', 'Пропуск', 'Рестарт UART', 'Сброс счётчика', 'Ошибка U/I', 'Нет ответа', 'Сброс поездки', 'Замена', 'Конец'];
+    const valid = esc?.electrical_valid && (e.flags & 1) && Number.isFinite(e.watts);
+    const total = e.covered_s + e.missing_s;
+    const lines = [
+        (status[e.quality] ?? '—') + ' · ' + (reasons[e.reason] ?? '—') + ' · ' + e.age_ms + ' мс',
+        'Пакет ' + (e.pack ? '#' + e.pack + ' рев. ' + e.revision : 'не выбран') + ' · ' + (e.calibrated ? 'проверен' : 'не проверен'),
+        valid ? num(esc.v_in) + ' В  ·  ' + num(esc.i_in) + ' А  ·  ' + num(e.watts) + ' Вт' : 'Мощность недоступна',
+        Number.isFinite(e.soc) ? 'SOC ' + num(100 * e.soc, 1) + '% · ' + num(e.remaining_ah * 1000, 0) + ' мА·ч · OCV ' + num(e.reserve_wh) + ' Вт·ч' : 'SOC неизвестен',
+        'Расход / возврат / баланс',
+        [e.out_ah.integral, e.in_ah.integral, e.net_ah].map(x => num(x * 1000, 2)).join(' / ') + ' мА·ч',
+        [e.out_wh.integral, e.in_wh.integral, e.net_wh].map(x => num(x, 4)).join(' / ') + ' Вт·ч',
+        'Мин. ' + num(e.min_v) + ' В при ' + e.min_ms + ' мс · просадка ' + num(e.sag_v) + ' В',
+        'Пик расхода / возврата ' + num(e.peak_w) + ' / ' + num(e.return_w) + ' Вт · среднее ' + num(e.mean_w) + ' Вт',
+        'Покрытие ' + num(total ? 100 * e.covered_s / total : null, 1) + '% · пропуск ' + num(e.missing_s, 3) + ' с',
+        'Поездка ' + e.trip + ' · сегмент ' + e.segment + ' · UART ' + e.session + ' · кадр ' + (drive?.esc_seq ?? '—'),
+    ];
+    if (esc) {
+        const fet = esc.fet_valid ? num(esc.t_fet, 1) + ' °C' : '—';
+        const motor = esc.motor_temp_valid ? num(esc.t_motor, 1) + ' °C' : 'нет подтверждения';
+        lines.push('FET ' + fet + ' · мотор ' + motor + ' · fault ' + (esc.fault ?? '—'));
+    }
+    if (e.soc_source) lines.push('Начальный SOC · ' + (e.soc_source === 2 ? 'напряжение покоя' : 'ввод оператора'));
+    if (!(e.flags & 64)) lines.push('Учтён только ESC, внешняя нагрузка неизвестна');
+    if (e.flags & 128) lines.push('Неполное покрытие измерений');
+    if (e.flags & 32) lines.push('Выход SOC за границы ёмкости');
+    if (e.minutes > 0) lines.push('При текущей нагрузке ≈ ' + num(e.minutes, 1) + ' мин');
+    if (Number.isFinite(e.returned_fraction)) lines.push('Доля возврата ' + num(100 * e.returned_fraction, 1) + '%');
+    return lines.join('\n');
+}
+
+function energyCounters(e) {
+    if (!e?.segment) return '';
+    const num = (x, digits) => Number.isFinite(x) ? x.toFixed(digits) : '—';
+    const lines = ['Счётчик ESC · |разница| · %'];
+    for (const [label, flow] of [['А·ч ↓', e.out_ah], ['А·ч ↑', e.in_ah], ['Вт·ч ↓', e.out_wh], ['Вт·ч ↑', e.in_wh]]) {
+        lines.push(label + ' ' + num(flow.ticks / 10000, 4) + ' · ' + num(flow.abs, 5) + ' · ' + num(100 * flow.relative, 1));
+    }
+    return lines.join('\n');
+}
+
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
 // ── WebSocket ──
@@ -628,6 +716,8 @@ function connectWebSocket() {
                     wsSend({ type: 'get_log_info' });
                 } else if (data.type === 'self_test_result') {
                     showSelfTestResult(data);
+                } else if (data.type === 'energy_trip_ack') {
+                    $('energy-status').textContent = data.ok ? 'Команда принята' : 'Проверьте ID пакета и подключение VESC';
                 } else if (data.type === 'motor_config') {
                     applyMotorConfig(data);
                 } else if (data.type === 'set_motor_config_ack') {
@@ -682,6 +772,9 @@ function connectWebSocket() {
         ws.onerror = (error) => console.error('WS error:', error);
 
         ws.onclose = () => {
+            $('energy-now').textContent = '—';
+            $('energy-counters').textContent = '';
+            $('energy-data').textContent = 'Связь потеряна · данные устарели';
             ws = null;
             wsStatusEl.textContent = 'WS';
             wsStatusEl.className = 'badge badge-off';
@@ -1380,13 +1473,28 @@ function updateTelem(data) {
         html += row('Throttle', data.act.throttle?.toFixed(2) ?? 'N/A');
         html += row('Steering', data.act.steering?.toFixed(2) ?? 'N/A');
     }
+    const display = $('energy-data');
+    const power = data.energy?.watts;
+    $('energy-now').textContent = Number.isFinite(power) ? power.toFixed(1) + ' Вт' : '—';
+    if (display) {
+        const lines = energyText(data.energy, data.esc, data.drive_speed).split('\n');
+        if (display.childElementCount !== lines.length) {
+            display.replaceChildren(...lines.map(() => document.createElement('div')));
+        }
+        lines.forEach((value, i) => { display.children[i].textContent = value; });
+        $('energy-counters').textContent = energyCounters(data.energy);
+        $('energy-details').hidden = !data.energy?.segment;
+    }
     if (data.esc) {
         // LOS-19: телеметрия VESC по UART
         const e = data.esc;
         html += row('ESC ERPM', e.erpm?.toFixed(0) ?? 'N/A');
-        html += row('ESC V / A', `${e.v_in?.toFixed(2) ?? '?'} V / ${e.i_motor?.toFixed(1) ?? '?'} A (bat ${e.i_in?.toFixed(1) ?? '?'} A)`);
+        if (e.electrical_valid !== false) html += row('ESC V / A', `${e.v_in?.toFixed(2) ?? '?'} V / ${e.i_motor?.toFixed(1) ?? '?'} A (bat ${e.i_in?.toFixed(1) ?? '?'} A)`);
         html += row('ESC Duty', e.duty?.toFixed(3) ?? 'N/A');
-        html += row('ESC T FET', (e.t_fet?.toFixed(1) ?? 'N/A') + ' °C');
+        html += row('ESC Id / Iq', (e.avg_id ?? '—') + ' / ' + (e.avg_iq ?? '—') + ' А');
+        html += row('Тахометр / абс.', e.tacho + ' / ' + (e.tacho_abs ?? '—'));
+        html += row('ESC T мотора', e.motor_temp_valid ? e.t_motor + ' °C' : (e.motor_sensor ? 'Недостоверно' : 'Датчик не подтверждён'));
+        if (e.fet_valid !== false) html += row('ESC T FET', (e.t_fet?.toFixed(1) ?? 'N/A') + ' °C');
         if (e.fault) html += row('ESC Fault', String(e.fault));
     }
     if (data.ekf) {
@@ -1702,6 +1810,22 @@ function showStabSaveStatus(msg, cssClass) {
 // ═══════════════════════════════════════════════════════════════════
 // Мотор / ESC (LOS-19)
 // ═══════════════════════════════════════════════════════════════════
+
+$('energy-reset')?.addEventListener('click', () => {
+    if (confirm('Обнулить статистику поездки, сохранив оценку заряда?')) wsSend({type: 'energy_trip', reset: true});
+});
+$('energy-swap')?.addEventListener('click', () => {
+    const pack = Number($('energy-pack').value);
+    const initial = $('energy-soc');
+    if (!$('energy-pack').reportValidity() || !initial.reportValidity()) return;
+    if (!pack && initial.value !== '') {
+        $('energy-status').textContent = 'Для начального SOC нужен известный пакет';
+        return;
+    }
+    if (!confirm('Начать новую поездку с другой батареей?')) return;
+    wsSend({type: 'energy_trip', pack, soc: initial.value === '' ? undefined : Number(initial.value) / 100});
+    initial.value = '';
+});
 
 function applyMotorConfig(data) {
     const active = $('motor-active');

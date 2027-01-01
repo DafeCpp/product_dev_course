@@ -1,11 +1,11 @@
 #pragma once
-
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <string_view>
 
 #include "drive_speed.hpp"
+#include "energy_meter.hpp"
 #include "esc_telemetry.hpp"
 #include "imu_calibration.hpp"
 #include "mag_calibration.hpp"
@@ -287,7 +287,8 @@ class VehicleControlPlatform {
    * Вызывается из control loop — реализация отдаёт копию, сохранённую
    * фоновой задачей опроса, под короткой критической секцией.
    */
-  [[nodiscard]] virtual std::optional<EscTelemetry> GetEscTelemetry() {
+  [[nodiscard]] virtual std::optional<EscTelemetry> GetEscTelemetry(
+      EnergySnapshot&) {
     return std::nullopt;
   }
 

@@ -50,6 +50,7 @@ set(COMMON_SOURCES
     ${COMMON_DIR}/vehicle_ekf.cpp
     ${COMMON_DIR}/vehicle_state_estimator.cpp
     ${COMMON_DIR}/drive_speed.cpp
+    ${COMMON_DIR}/energy_meter.cpp
     ${COMMON_DIR}/telemetry_log.cpp
     ${COMMON_DIR}/telemetry_event_log.cpp
     ${COMMON_DIR}/telemetry_config_snapshot.cpp
@@ -121,6 +122,7 @@ add_executable(unit_tests
     unit/test_vehicle_ekf.cpp
     unit/test_vehicle_state_estimator.cpp
     unit/test_drive_speed.cpp
+    unit/test_energy_meter.cpp
     unit/test_tilt_estimator.cpp
     unit/test_wheelspin_detector.cpp
     unit/test_grip_loss_detector.cpp
@@ -189,6 +191,7 @@ add_executable(sim_host
     sim/stdio_platform.cpp
     sim/sim_host_main.cpp
     sim/drive_speed_replay.cpp
+    sim/energy_replay.cpp
 )
 target_link_libraries(sim_host cjson)
 target_compile_definitions(sim_host PRIVATE RC_TELEM_SEND_INTERVAL_MS=2)

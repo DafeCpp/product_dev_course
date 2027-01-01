@@ -1,11 +1,11 @@
 #pragma once
-
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <type_traits>
 
 #include "config.hpp"
+#include "energy_meter.hpp"
 #include "esc_telemetry.hpp"
 #include "imu_calibration.hpp"
 #include "lpf_butterworth.hpp"
@@ -575,6 +575,7 @@ struct TelemetrySnapshot {
 
   // Телеметрия ESC (LOS-19): только у ESC с обратной связью (VESC по UART)
   DriveSpeedLog drive{};
+  EnergySnapshot energy{};
   bool esc_available{false};
   EscTelemetry esc{};
 

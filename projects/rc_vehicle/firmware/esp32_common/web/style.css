@@ -443,3 +443,25 @@ canvas.chart-canvas {
 @media (min-width: 768px) {
     .panels { max-width: 600px; }
 }
+
+#energy-data {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.65;
+    font-size: 0.88rem;
+}
+#energy-now { margin-left: auto; font-variant-numeric: tabular-nums; }
+#energy-data > :first-child { color: var(--warn); font-weight: 600; }
+#energy-data > :nth-child(2) { color: var(--txt2); }
+#energy-data > :nth-child(3) { margin-top: 8px; font-size: 1.15rem; font-weight: 650; }
+#energy-data > :nth-child(5) {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--bord);
+    color: var(--txt2);
+}
+#energy-data > :nth-child(7) { margin-bottom: 8px; }
+#energy-details { margin-top: 10px; font-size: .85rem; }
+#energy-details summary { color: var(--accent); cursor: pointer; }
+#energy-counters { white-space: pre-line; font-variant-numeric: tabular-nums; padding: 8px 0; line-height: 1.65; }

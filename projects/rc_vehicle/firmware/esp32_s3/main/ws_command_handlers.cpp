@@ -16,6 +16,7 @@
 #include "telemetry_log.hpp"
 #include "test_runner.hpp"
 #include "udp_telem_sender.hpp"
+#include "vesc_uart.hpp"
 #include "ws_json_util.hpp"
 
 static const char* TAG = "ws_handlers";
@@ -800,6 +801,26 @@ void HandleGetMotorConfig(IVehicleControl& vc, cJSON* json, httpd_req_t* req) {
   const MotorConfig saved = LoadSavedMotorConfig();
   WsReply(req, "motor_config",
           [&](cJSON* reply) { AddMotorConfigState(reply, saved); });
+}
+
+void HandleEnergy(IVehicleControl&, cJSON* json, httpd_req_t* req) {
+  auto* reset = cJSON_GetObjectItemCaseSensitive(json, "reset");
+  auto* pack = cJSON_GetObjectItemCaseSensitive(json, "pack");
+  auto* initial = cJSON_GetObjectItemCaseSensitive(json, "soc");
+  bool ok = false;
+  if (cJSON_IsTrue(reset) && !pack && !initial)
+    ok = VescTripCommand(true, 0, {});
+  else if (!reset && cJSON_IsNumber(pack) && pack->valuedouble >= 0 &&
+           pack->valuedouble <= UINT32_MAX &&
+           std::floor(pack->valuedouble) == pack->valuedouble &&
+           (!initial || (cJSON_IsNumber(initial) && initial->valuedouble >= 0 &&
+                         initial->valuedouble <= 1))) {
+    std::optional<float> z;
+    if (initial) z = initial->valuedouble;
+    ok = VescTripCommand(false, pack->valuedouble, z);
+  }
+  WsReply(req, "energy_trip_ack",
+          [&](cJSON* reply) { cJSON_AddBoolToObject(reply, "ok", ok); });
 }
 
 void HandleSetMotorConfig(IVehicleControl& vc, cJSON* json, httpd_req_t* req) {

@@ -3,6 +3,7 @@
 import math
 from dataclasses import dataclass, replace
 
+from .battery import Battery
 from .foc import OperatingPoint, drive_limit, operating_point
 from .vesc_config import VescConfig
 
@@ -114,7 +115,8 @@ class Ppm:
 
 
 class VescDrive:
-    def __init__(self, config: VescConfig):
+    def __init__(self, config: VescConfig, battery: Battery | None = None):
+        self.initial_battery = self.battery = battery
         self.c = config
         self.ppm = Ppm(config)
         self.ppm_connected = True
@@ -183,10 +185,13 @@ class VescDrive:
         while self.time_us < end:
             until = min(end, self._input(throttle, erpm))
             span = until - self.time_us
-            point = operating_point(c, wheel_rad_s, self.request.amps,
+            bus = self.battery.parameters(c) if self.battery else c
+            point = operating_point(bus, wheel_rad_s, self.request.amps,
                                     brake=self.request.brake, stop_a=stop)
             if self.request.erpm_limited and "erpm" not in point.limits:
                 point = replace(point, limits=("erpm", *point.limits))
+            if self.battery:
+                self.battery = self.battery.advance(point.ibat, span * 1e-6)
             self.last = point
             impulse += span * point.wheel_nm
             self._motor_sum += span * math.copysign(abs(point.iq_actual), point.vq*point.iq_actual)

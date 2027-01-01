@@ -637,6 +637,37 @@
             </div>
         </section>
 
+        <section class="panel" id="panel-energy">
+            <button class="panel-header" aria-expanded="false">
+                <span class="panel-icon">&#9654;</span>
+                <span>Батарея и поездка</span>
+                <span id="energy-now" class="counter">—</span>
+            </button>
+            <div class="panel-body" hidden>
+                <div id="energy-data">Ожидание VESC</div>
+                <details id="energy-details" hidden>
+                    <summary>Сверка со счётчиками VESC</summary>
+                    <div id="energy-counters"></div>
+                </details>
+                <div class="btn-row">
+                    <button class="btn btn-outline" id="energy-reset">Сбросить поездку</button>
+                </div>
+                <p class="hint">Сброс поездки сохраняет оценку заряда.</p>
+                <div class="field">
+                    <label for="energy-pack">ID новой батареи (0 — неизвестна)</label>
+                    <input id="energy-pack" type="number" min="0" max="4294967295" required value="0">
+                </div>
+                <div class="field">
+                    <label for="energy-soc">Подтверждённый начальный SOC, %</label>
+                    <input id="energy-soc" type="number" step="any" min="0" max="100" placeholder="Неизвестен">
+                </div>
+                <div class="btn-row">
+                    <button class="btn btn-accent" id="energy-swap">Заменить батарею</button>
+                </div>
+                <p id="energy-status" class="hint" role="status"></p>
+            </div>
+        </section>
+
         <!-- Телеметрия (всегда открыта) -->
         <section class="panel panel-telem open" id="panel-telem">
             <button class="panel-header" aria-expanded="true">

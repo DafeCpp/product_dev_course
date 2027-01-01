@@ -38,10 +38,10 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 MAGIC = b"\x52\x54"  # "RT"
-PACKET_VERSION = 3  # LOS-596
+PACKET_VERSION = 4  # LOS-598
 HEADER_SIZE = 7  # 2 magic + 1 version + 4 seq
-FRAME_SIZE = 224  # sizeof(TelemetryLogFrame), static_assert в telemetry_log.hpp
-PACKET_SIZE = HEADER_SIZE + FRAME_SIZE  # 231 bytes
+FRAME_SIZE = 360  # sizeof(TelemetryLogFrame), static_assert в telemetry_log.hpp
+PACKET_SIZE = HEADER_SIZE + FRAME_SIZE  # 367 bytes
 
 CONTROL_PORT = 5556
 DEFAULT_DATA_PORT = 5555
@@ -111,11 +111,50 @@ FIELDS: list[tuple[str, int, str, int | None]] = [
     ("speed_source", 221, "u8", None),
     ("speed_reason", 222, "u8", None),
     ("speed_tick", 223, "u8", None),
+    ("esc_session", 224, "u32", None),
+    ("esc_rx_us_lo", 228, "u32", None),
+    ("esc_rx_us_hi", 232, "u32", None),
+    ("esc_tachometer", 236, "i32", None),
+    ("esc_tachometer_abs", 240, "i32", None),
+    ("esc_avg_id", 244, "f32", None),
+    ("esc_avg_iq", 248, "f32", None),
+    ("esc_t_motor", 252, "f32", None),
+    ("esc_ah_ticks", 256, "i32", None),
+    ("esc_ah_charged_ticks", 260, "i32", None),
+    ("esc_wh_ticks", 264, "i32", None),
+    ("esc_wh_charged_ticks", 268, "i32", None),
+    ("pack_id", 272, "u32", None),
+    ("pack_revision", 276, "u32", None),
+    ("energy_trip", 280, "u32", None),
+    ("energy_segment", 284, "u32", None),
+    ("esc_w", 288, "f32", None),
+    ("out_ah", 292, "f32", None),
+    ("in_ah", 296, "f32", None),
+    ("out_wh", 300, "f32", None),
+    ("in_wh", 304, "f32", None),
+    ("pack_soc", 308, "f32", None),
+    ("pack_reserve_wh", 312, "f32", None),
+    ("pack_sag_v", 316, "f32", None),
+    ("covered_s", 320, "f32", None),
+    ("missing_s", 324, "f32", None),
+    ("energy_version", 328, "u8", None),
+    ("energy_flags", 329, "u8", None),
+    ("energy_quality", 330, "u8", None),
+    ("energy_reason", 331, "u8", None),
+    ("esc_out_ah", 332, "f32", None),
+    ("esc_in_ah", 336, "f32", None),
+    ("esc_out_wh", 340, "f32", None),
+    ("esc_in_wh", 344, "f32", None),
+    ("energy_boot", 348, "u32", None),
+    ("pack_remaining_ah", 352, "f32", None),
+    ("pack_origin", 356, "u8", None),
+    ("pack_calibrated", 357, "u8", None),
+    ("soc_source", 358, "u8", None),
 ]
 
 FIELD_NAMES = [name for name, _, _, _ in FIELDS]
 
-_TYPE_FMT = {"u32": "<I", "f32": "<f", "u8": "<B"}
+_TYPE_FMT = {"i32": "<i", "u32": "<I", "f32": "<f", "u8": "<B"}
 
 
 # ---------------------------------------------------------------------------
@@ -125,9 +164,17 @@ _TYPE_FMT = {"u32": "<I", "f32": "<f", "u8": "<B"}
 def decode_frame(frame: bytes) -> tuple:
     """Decode one TelemetryLogFrame (FRAME_SIZE bytes) into FIELD_NAMES order."""
     values = []
-    for _, off, typ, bit in FIELDS:
+    flags = frame[329] if len(frame) == FRAME_SIZE else 0
+    for name, off, typ, bit in FIELDS:
+        if (
+            (name == "esc_w" and not flags & 1)
+            or (name in ("pack_soc", "pack_reserve_wh", "pack_remaining_ah") and not flags & 16)
+            or (name == "pack_sag_v" and flags & 17 != 17)
+        ):
+            values.append(None)
+            continue
         if off >= len(frame):
-            values.append(None)  # v2, no frame identity or EKF decision
+            values.append(None)  # absent in v2/v3
             continue
         v = struct.unpack_from(_TYPE_FMT[typ], frame, off)[0]
         if bit is not None:
@@ -143,7 +190,7 @@ def decode_packet(data: bytes) -> tuple[int, tuple] | None:
     if data[0:2] != MAGIC:
         return None
     version = data[2]
-    size = {2: 160, PACKET_VERSION: FRAME_SIZE}.get(version)
+    size = {2: 160, 3: 224, PACKET_VERSION: FRAME_SIZE}.get(version)
     if size is None or len(data) != HEADER_SIZE + size:
         return None
     seq = struct.unpack_from("<I", data, 3)[0]
@@ -242,7 +289,7 @@ class Receiver:
         try:
             while self._running:
                 try:
-                    data, addr = sock.recvfrom(256)
+                    data, addr = sock.recvfrom(1024)
                 except socket.timeout:
                     continue
 

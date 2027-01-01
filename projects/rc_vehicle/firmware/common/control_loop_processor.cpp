@@ -103,7 +103,7 @@ void ControlLoopProcessor::Step(uint32_t now, uint32_t dt_ms) {
   UpdateComponents(now, dt_ms);  // RC/WiFi/IMU read + Madgwick + LPF
   PROF_LAP(prof_components_us_, prof_components_max_us_);
   ControlTickState state{.command = persistent_.base_command};
-  input.esc = ctx_.platform.GetEscTelemetry();
+  input.esc = ctx_.platform.GetEscTelemetry(input.energy);
   UpdateSensorsAndEkf(input, state);
   PROF_LAP(prof_sensors_us_, prof_sensors_max_us_);
   UpdateRcLink(input);
@@ -554,6 +554,7 @@ void ControlLoopProcessor::UpdateTelemetry(const ControlTickInput& input,
         state.estimate.forward_accel_g);
     // FW-RF8: failsafe в снимок — чтобы JSON строился в задаче телеметрии без
     // обращения к платформе из чужого потока.
+    snap.energy = input.energy;
     snap.drive = state.estimate.drive;
     snap.failsafe = ctx_.platform.FailsafeIsActive();
     snap.rc_loss_count = rc_link_monitor_.LossCount();
@@ -573,6 +574,7 @@ void ControlLoopProcessor::UpdateTelemetry(const ControlTickInput& input,
           state.command.steering, drive_mode, input.config.enabled,
           input.config.KidsLimitersActive(), state.failsafe_active,
           ctx_.rc_init_failed);
+      frame.energy = input.energy.log;
       frame.drive = state.estimate.drive;
       if (esc) SetLogFrameEsc(frame, *esc);
       ctx_.telem_mgr->Push(frame);

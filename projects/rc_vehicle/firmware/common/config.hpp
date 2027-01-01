@@ -82,10 +82,10 @@ struct TelemetryConfig {
 struct TelemetryLogConfig {
   static constexpr uint32_t kLogIntervalMs =
       10;  ///< Интервал записи в лог (100 Hz)
-  // 30k frames × 224 B keep 5 minutes at 100 Hz and reserve 1 MB PSRAM
-  // for compact stabilization-configuration deltas (LOS-596, same 6,720,000
+  // 18666 frames × 360 B keep 186 seconds at 100 Hz and reserve 1 MB PSRAM
+  // for compact stabilization-configuration deltas (LOS-598, 6,719,760
   // bytes).
-  static constexpr size_t kCapacityFrames = 30000;
+  static constexpr size_t kCapacityFrames = 18666;
   static constexpr size_t kMaxExportFrames =
       200;  ///< Макс. кадров для экспорта
 };
@@ -190,8 +190,8 @@ struct UdpTelemConfig {
       4096;                                   ///< Стек задачи приёма команд
   static constexpr uint8_t kDefaultHz = 100;  ///< Частота отправки по умолчанию
   static constexpr size_t kMaxCommandLen = 64;  ///< Макс. длина UDP-команды
-  /// Версия протокола пакета (3 — кадр 224 байта, LOS-596)
-  static constexpr uint8_t kPacketVersion = 3;
+  /// Версия протокола пакета (4 — кадр 360 байт, LOS-598)
+  static constexpr uint8_t kPacketVersion = 4;
 };
 
 }  // namespace rc_vehicle::config

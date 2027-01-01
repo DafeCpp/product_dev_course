@@ -108,7 +108,8 @@ class VehicleControlPlatformEsp32 : public VehicleControlPlatform {
   [[nodiscard]] std::optional<RcInputStats> GetRcStats() override;
   // ESC: телеметрия VESC по UART (LOS-19)
   DriveSpeedProfile GetDriveSpeedProfile() const noexcept override;
-  [[nodiscard]] std::optional<EscTelemetry> GetEscTelemetry() override;
+  [[nodiscard]] std::optional<EscTelemetry> GetEscTelemetry(
+      EnergySnapshot&) override;
   void PublishRcLinkEvent(const RcLinkEvent& evt) override;
 
   // Wi-Fi команды

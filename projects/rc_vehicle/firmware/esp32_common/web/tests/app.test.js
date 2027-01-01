@@ -7,6 +7,7 @@ import {
     LogParseError,
     assignEventsToFrames,
     eventParamDesc,
+    energyText,
     formatMotorConfig,
     formatRcChannel,
     parseBinaryLog,
@@ -350,4 +351,32 @@ it('exports the v3 rotor decision and leaves missing v2 data blank', () => {
             expect(values[names.indexOf(name)]).toBe(size === 224 ? expected : '');
         }
     }
+});
+
+it('preserves signed v4 counters and blanks unavailable estimates', () => {
+    const bytes = new ArrayBuffer(8 + 360);
+    const view = new DataView(bytes);
+    view.setUint32(0, 1, true);
+    view.setUint32(4, 360, true);
+    view.setInt32(8 + 236, -2000000001, true);
+    view.setInt32(8 + 256, 2000000001, true);
+    for (const flags of [0, 1, 17]) {
+        view.setUint8(8 + 329, flags);
+        const [names, values] = parseBinaryLog(bytes).csv.split('\n').map(s => s.split(','));
+        expect(values[names.indexOf('esc_tachometer')]).toBe('-2000000001');
+        expect(values[names.indexOf('esc_ah_ticks')]).toBe('2000000001');
+        expect(values[names.indexOf('esc_w')]).toBe(flags ? '0' : '');
+        expect(values[names.indexOf('pack_soc')]).toBe(flags === 17 ? '0' : '');
+    }
+});
+
+it('distinguishes no response, idle and known empty battery', () => {
+    const flow = {integral: 0, abs: 0, ticks: 0};
+    const e = {segment: 1, quality: 4, flags: 0, out_ah: flow, in_ah: flow, out_wh: flow, in_wh: flow};
+    expect(energyText(e)).toContain('Мощность недоступна');
+    expect(energyText(e)).toContain('SOC неизвестен');
+    expect(energyText(e)).not.toMatch(/NaN|Infinity/);
+    const text = energyText({...e, flags: 17, watts: 0, soc: 0}, {electrical_valid: true});
+    expect(text).toContain('0.00 Вт');
+    expect(text).toContain('SOC 0.0%');
 });
