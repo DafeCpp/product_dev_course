@@ -110,9 +110,10 @@ void ControlLoopProcessor::Step(uint32_t now, uint32_t dt_ms) {
 
   ProcessCalibration(now, state);
 
-  SelectControlSource(input.sensors, state.command.throttle,
-                      state.command.steering);
-  UpdateAutoDrive(input, state);
+  const bool source = SelectControlSource(input.sensors, state.command.throttle,
+                                          state.command.steering);
+  const float intent = state.command.throttle;
+  if (!guard_.Blocked()) UpdateAutoDrive(input, state);
   // Стабилизаторы стартуют от нейтрали; итоговый газ ещё раз обнуляет
   // UpdatePwm(), потому что slip-PID в Drift может добавить свой.
   if (RestCalibrationActive()) state.command.throttle = 0.0f;
@@ -130,9 +131,14 @@ void ControlLoopProcessor::Step(uint32_t now, uint32_t dt_ms) {
   // При активном failsafe UpdatePwm пропускается: иначе SetPwm(0 + trim)
   // перезаписал бы нейтраль ненулевым trim'ом — моторы ползли бы при
   // потере сигнала (FW-R1).
-  if (!HandleFailsafe(input, state)) {
-    UpdatePwm(input, state);
-  }
+  const float requested = state.command.throttle;
+  const bool failsafe = HandleFailsafe(input, state);
+  guard_.Step({input.now_ms, input.esc ? &*input.esc : nullptr,
+               input.energy.log, intent, requested,
+               persistent_.applied_motor_throttle, source, failsafe,
+               ctx_.platform.TakeProtectionAction()});
+  if (!failsafe) UpdatePwm(input, state);
+  guard_.Record(persistent_.applied_motor_throttle);
   persistent_.command = state.command;
   PROF_LAP(prof_pwm_us_, prof_pwm_max_us_);
   UpdateTelemetry(input, state);
@@ -436,6 +442,17 @@ void ControlLoopProcessor::UpdatePwm(const ControlTickInput& input,
   const bool kids_limiters = input.config.KidsLimitersActive();
   const bool kids_speed_limiter = input.config.KidsSpeedLimiterActive();
 
+  // Keep the normal steering slew (especially Kids). Only the ESC neutral
+  // request bypasses the update gate. Do not retain a stale throttle target.
+  const bool blocked = guard_.Blocked();
+  const float requested = state.command.throttle;
+  if (blocked) {
+    persistent_.base_command.throttle = state.command.throttle = 0;
+    persistent_.applied.throttle = persistent_.motor_model_throttle = 0;
+    state.motor_model_target_throttle = 0;
+    thr_trim = 0;
+  }
+  bool update = true;
   if (traits.use_slew_rate) {
     const uint32_t pwm_dt_ms = input.now_ms - persistent_.last_pwm_update;
     const bool pwm_updated = pwm_dt_ms >= config::PwmConfig::kUpdateIntervalMs;
@@ -465,18 +482,14 @@ void ControlLoopProcessor::UpdatePwm(const ControlTickInput& input,
             std::abs(persistent_.applied.throttle)) {
       effective_slew_thr *= input.config.brake_slew_multiplier;
     }
-    UpdatePwmWithSlewRate(ctx_.platform, input.now_ms, state.command.throttle,
-                          state.command.steering, persistent_.applied.throttle,
-                          persistent_.applied.steering,
-                          persistent_.last_pwm_update, thr_trim, steer_trim,
-                          effective_slew_thr, effective_slew_steer);
-    if (pwm_updated) {
-      persistent_.applied_motor_throttle =
-          persistent_.applied.throttle + thr_trim;
-    }
+    ComputePwmWithSlewRate(
+        input.now_ms, state.command.throttle, state.command.steering,
+        persistent_.applied.throttle, persistent_.applied.steering,
+        persistent_.last_pwm_update, effective_slew_thr, effective_slew_steer);
+    update = pwm_updated;
 
     if (kids_speed_limiter && pwm_updated) {
-      // UpdatePwmWithSlewRate обновил реальный PWM на этом тике. Повторяем
+      // ComputePwmWithSlewRate обновил реальный PWM на этом тике. Повторяем
       // только его математическую slew-ступень для counterfactual цели, не
       // включая speed limiter. Условие использует уже обновлённый timestamp.
       float model_slew_thr = base_slew_thr;
@@ -494,12 +507,31 @@ void ControlLoopProcessor::UpdatePwm(const ControlTickInput& input,
   } else {
     persistent_.applied.throttle = state.command.throttle + thr_trim;
     persistent_.applied.steering = state.command.steering + steer_trim;
-    ctx_.platform.SetPwm(persistent_.applied.throttle,
-                         persistent_.applied.steering);
-    persistent_.applied_motor_throttle = persistent_.applied.throttle;
     persistent_.motor_model_throttle =
         kids_speed_limiter ? state.motor_model_target_throttle + thr_trim
                            : persistent_.applied.throttle;
+  }
+  // One final limit for RC, Wi-Fi, tests, calibrations and MotionDriver.
+  // A tighter envelope also clamps a previously held pulse between updates.
+  const float trim = traits.use_slew_rate ? thr_trim : 0.f;
+  const float before = blocked  ? requested
+                       : update ? persistent_.applied.throttle + trim
+                                : persistent_.applied_motor_throttle;
+  const float after = guard_.Apply(before);
+  const bool saturated = guard_.Active() && (blocked || after != before);
+  if (update || saturated) {
+    ctx_.platform.SetPwm(after, persistent_.applied.steering +
+                                    (traits.use_slew_rate ? steer_trim : 0.f));
+    persistent_.applied_motor_throttle = after;
+  }
+  if (saturated) {
+    persistent_.applied.throttle = after - trim;
+    ctx_.slip_ctrl.Reset();
+    if (ctx_.auto_drive.IsAnyActive()) ctx_.auto_drive.StopAll();
+  }
+  if (guard_.Active()) {
+    persistent_.motor_model_throttle =
+        guard_.Limit(persistent_.motor_model_throttle + trim) - trim;
   }
 }
 
@@ -555,6 +587,7 @@ void ControlLoopProcessor::UpdateTelemetry(const ControlTickInput& input,
     // FW-RF8: failsafe в снимок — чтобы JSON строился в задаче телеметрии без
     // обращения к платформе из чужого потока.
     snap.energy = input.energy;
+    snap.guard = guard_.Result();
     snap.drive = state.estimate.drive;
     snap.failsafe = ctx_.platform.FailsafeIsActive();
     snap.rc_loss_count = rc_link_monitor_.LossCount();
@@ -565,9 +598,13 @@ void ControlLoopProcessor::UpdateTelemetry(const ControlTickInput& input,
     ctx_.telem_handler->SendTelemetry(input.now_ms, snap);
   }
 
-  if (input.sensors.imu_enabled && ctx_.telem_mgr) {
+  if ((input.sensors.imu_enabled ||
+       guard_.Result().mode != protection::Mode::Off) &&
+      ctx_.telem_mgr) {
     const uint32_t last_log = ctx_.telem_mgr->GetLastLogTime();
-    if (input.now_ms - last_log >= config::TelemetryLogConfig::kLogIntervalMs) {
+    if (input.now_ms - last_log >= config::TelemetryLogConfig::kLogIntervalMs ||
+        logged_transitions_ != guard_.Result().trips) {
+      logged_transitions_ = guard_.Result().trips;
       auto frame = BuildLogFrame(
           tctx, input.now_ms, input.sensors, persistent_.applied.throttle,
           persistent_.applied.steering, state.command.throttle,
@@ -575,6 +612,7 @@ void ControlLoopProcessor::UpdateTelemetry(const ControlTickInput& input,
           input.config.KidsLimitersActive(), state.failsafe_active,
           ctx_.rc_init_failed);
       frame.energy = input.energy.log;
+      frame.guard = guard_.Result();
       frame.drive = state.estimate.drive;
       if (esc) SetLogFrameEsc(frame, *esc);
       ctx_.telem_mgr->Push(frame);

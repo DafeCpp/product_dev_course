@@ -71,12 +71,15 @@ class ControlLoopProcessor {
         state_estimator_(ctx.imu_calib, ctx.madgwick, ctx.ekf),
         stabilization_pipeline_(ctx.yaw_ctrl, ctx.pitch_ctrl, ctx.slip_ctrl,
                                 ctx.oversteer_guard, ctx.kids_processor),
+        guard_(ctx.platform.ProtectionProfile()),
         diag_start_ms_(now_ms) {
     persistent_.last_pwm_update = now_ms;
   }
 
   /** Выполнить одну итерацию. */
   void Step(uint32_t now, uint32_t dt_ms);
+
+  const protection::Log& Protection() const noexcept { return guard_.Result(); }
 
   /** Оценщик состояния (для тестов мотор-модели). */
   [[nodiscard]] const VehicleStateEstimator& GetStateEstimator()
@@ -124,6 +127,8 @@ class ControlLoopProcessor {
   VehicleStateEstimator state_estimator_;
   StabilizationPipeline stabilization_pipeline_;
   PersistentState persistent_;
+  protection::Guard guard_;
+  uint32_t logged_transitions_{};
   RcLinkMonitor rc_link_monitor_{RcLinkMonitor::Config{
       .startup_grace_ms = config::RcInputConfig::kLinkStartupGraceMs,
       .min_report_interval_ms = config::RcInputConfig::kLinkReportIntervalMs,

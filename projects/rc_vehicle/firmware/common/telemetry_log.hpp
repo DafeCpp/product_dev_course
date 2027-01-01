@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <mutex>
 
+#include "drive_protection.hpp"
 #include "drive_speed.hpp"
 #include "energy_meter.hpp"
 
@@ -48,10 +49,10 @@ enum LinkFlag : uint8_t {
 /**
  * @brief Кадр телеметрии для кольцевого буфера логов
  *
- * Размер: 360 байт (первые 224 совместимы с v3).
+ * Размер: 440 байт (первые 360 совместимы с v4).
  * Хранится в PSRAM при наличии (ESP_PLATFORM), иначе в обычной heap.
  *
- * Буфер 18666 кадров × 360 байт ≈ 6.4 МБ; remaining PSRAM is reserved for
+ * Буфер 15272 кадра × 440 байт ≈ 6.4 МБ; remaining PSRAM is reserved for
  * compact stabilization-configuration deltas.
  */
 struct TelemetryLogFrame {
@@ -103,12 +104,14 @@ struct TelemetryLogFrame {
   uint8_t esc_reserved[2]{};
   rc_vehicle::DriveSpeedLog drive{};
   rc_vehicle::EnergyLog energy{};
+  rc_vehicle::protection::Log guard{};
 };
+static_assert(offsetof(TelemetryLogFrame, guard) == 360);
 static_assert(offsetof(TelemetryLogFrame, energy) == 224);
 static_assert(offsetof(TelemetryLogFrame, drive) == 160);
 
 // Compile-time проверка размера структуры
-static_assert(sizeof(TelemetryLogFrame) == 360,
+static_assert(sizeof(TelemetryLogFrame) == 440,
               "TelemetryLogFrame size mismatch");
 
 // Веб-парсер лога (esp32_common/web/app.js, FIELD_OFFSETS) читает кадр по

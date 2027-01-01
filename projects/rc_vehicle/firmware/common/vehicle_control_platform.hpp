@@ -4,6 +4,7 @@
 #include <optional>
 #include <string_view>
 
+#include "drive_protection.hpp"
 #include "drive_speed.hpp"
 #include "energy_meter.hpp"
 #include "esc_telemetry.hpp"
@@ -277,6 +278,9 @@ class VehicleControlPlatform {
     return std::nullopt;
   }
 
+  // Boot-only policy. Operator commands are one-shot and local.
+  virtual protection::Profile ProtectionProfile() const noexcept { return {}; }
+  virtual protection::Operator TakeProtectionAction() noexcept { return {}; }
   virtual DriveSpeedProfile GetDriveSpeedProfile() const noexcept { return {}; }
 
   /**

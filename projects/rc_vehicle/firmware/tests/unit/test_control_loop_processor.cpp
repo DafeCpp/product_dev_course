@@ -1885,3 +1885,80 @@ TEST_F(ProfilerTest, EmitsEstimatorStageBreakdown) {
 }
 
 #endif  // RC_PROFILE_LOOP
+
+TEST_F(ProcessorTest, ProtectionBothPwmPathsAndKids) {
+  using namespace protection;
+  for (auto mode : {DriveMode::DirectLaw, DriveMode::Normal, DriveMode::Kids}) {
+    auto& p = platform_.guard_profile;
+    p = Bench(MotorConfig::Defaults(MotorProfile::VescPwm));
+    p.mode = Mode::Active;
+    p.verified = p.journal_ready = true;
+    p.map = Map::Bidirectional;
+    p.pack = p.battery = p.drive = p.chassis = 1;
+    p.motor.neutral_us = 1490;
+    p.motor.deadband = .05f;
+    platform_.energy.log.pack = platform_.energy.log.revision = 1;
+    auto cfg = stab_mgr_->GetConfig();
+    cfg.mode = mode;
+    cfg.throttle_trim = .10f;
+    stab_mgr_->SetConfig(cfg);
+    processor_ = std::make_unique<ControlLoopProcessor>(*ctx_, time_ms_);
+    EscTelemetry f{.input_voltage_v = 12,
+                   .temp_fet_c = 30,
+                   .electrical_valid = true,
+                   .fet_valid = true};
+    auto feed = [&](float t, int count) {
+      for (int i = 0; i < count; ++i) {
+        platform_.SetWifiCommand({t, .35f});
+        if (i % 10 == 0) {
+          ++f.sequence;
+          f.rx_us += 20000;
+          platform_.SetEscTelemetry(f);
+        }
+        Step();
+      }
+    };
+    feed(0, 140);
+    platform_.guard_operator = {Action::Arm};
+    feed(0, 10);
+    ASSERT_EQ(processor_->Protection().state, State::Normal);
+    feed(.8f, 180);
+    EXPECT_GT(platform_.GetLastThrottle(), .1f);
+    f.temp_fet_c = 79;
+    feed(.9f, 1);
+    EXPECT_LE(platform_.GetLastThrottle(), .067f);
+    f.fault_code = 249;
+    int prev = platform_.GetPwmSetCount();
+    feed(.9f, 1);
+    EXPECT_EQ(platform_.GetPwmSetCount(), prev + 1);
+    EXPECT_FLOAT_EQ(platform_.GetLastThrottle(), 0);
+    EXPECT_NE(platform_.GetLastSteering(), 0);
+    EXPECT_EQ(processor_->Protection().pulse, 1490u);
+    EXPECT_EQ(processor_->Protection().state, State::Latched);
+    SetDirectLaw();
+    f.fault_code = 0;
+    f.temp_fet_c = 30;
+    feed(1, 150);
+    EXPECT_FLOAT_EQ(platform_.GetLastThrottle(), 0);
+  }
+}
+
+TEST_F(ProcessorTest, ProtectionShadowAndFailsafe) {
+  SetDirectLaw();
+  platform_.guard_profile =
+      protection::Bench(MotorConfig::Defaults(MotorProfile::VescPwm));
+  processor_ = std::make_unique<ControlLoopProcessor>(*ctx_, 0);
+  EscTelemetry f{.input_voltage_v = 12,
+                 .fault_code = 55,
+                 .electrical_valid = true,
+                 .fet_valid = true};
+  platform_.SetEscTelemetry(f);
+  Step();
+  EXPECT_EQ(platform_.GetPwmSetCount(), 1);
+  EXPECT_TRUE(processor_->Protection().reasons & protection::Link);
+  platform_.SetWifiCommand({.75f, .2f});
+  Step();
+  EXPECT_EQ(processor_->Protection().state, protection::State::Latched);
+  EXPECT_FLOAT_EQ(platform_.GetLastThrottle(), .75f);
+  EXPECT_EQ(platform_.esc_reads, 2);
+}

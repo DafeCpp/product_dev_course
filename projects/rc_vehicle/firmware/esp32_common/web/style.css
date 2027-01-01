@@ -465,3 +465,10 @@ canvas.chart-canvas {
 #energy-details { margin-top: 10px; font-size: .85rem; }
 #energy-details summary { color: var(--accent); cursor: pointer; }
 #energy-counters { white-space: pre-line; font-variant-numeric: tabular-nums; padding: 8px 0; line-height: 1.65; }
+
+#guard-info:not(:empty) {
+    white-space: pre-line;
+    line-height: 1.6;
+    padding: 0.6rem 0;
+    font-variant-numeric: tabular-nums;
+}
