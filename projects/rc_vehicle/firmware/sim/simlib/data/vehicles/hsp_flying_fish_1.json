@@ -1,0 +1,79 @@
+{
+  "schema": "rc-passport-1",
+  "vehicle_id": "hsp_flying_fish_1",
+  "model": "HSP Flying Fish 1 94123 4WD",
+  "scale": 10,
+  "revision": "rtr-1",
+  "state": "Куплена, до переоборудования, штатный коллекторный привод вне SIL",
+  "date": null,
+  "source": "docs/hsp_94123.md @02fc452a, LOS-594 (владелец)",
+  "components": {
+    "motor": {
+      "id": "30404306",
+      "state": "ordered",
+      "description": "Hobbywing QuicRun 3650SD G2 17.5T, Hall, 2170 KV, сверить маркировку"
+    },
+    "esc": {
+      "id": "mini-50",
+      "state": "available",
+      "description": "Mini FSESC4.20 50 A на базе VESC 4.12, PWM ESP32-S3 планируется, UART не проверен"
+    },
+    "battery": {
+      "id": "candidate",
+      "state": "planned",
+      "description": "LiPo 3S 3000–3500 мА·ч, экземпляр не выбран"
+    },
+    "pinion": {
+      "id": "rtr",
+      "state": "installed",
+      "description": "Штатный, пересчитать после замены"
+    },
+    "wheels": {
+      "id": "rtr",
+      "state": "installed",
+      "description": "Комплект RTR, состав уточнить"
+    },
+    "imu": {
+      "id": "imu",
+      "state": "planned",
+      "description": "Проверить монтаж"
+    }
+  },
+  "observations": [
+    {
+      "status": "catalog",
+      "source": "docs/hsp_94123.md @02fc452a, LOS-594 (владелец)",
+      "method": "Спецификация ожидаемого мотора, 2 полюса",
+      "date": null,
+      "uncertainty": "Точность источника не указана",
+      "values": {
+        "pole_pairs": [
+          1,
+          "1"
+        ],
+        "kv": [
+          227.2418686096617,
+          "rad/(s*V)"
+        ]
+      }
+    }
+  ],
+  "setups": {
+    "road": {
+      "tires": "road",
+      "state": "planned",
+      "surface": "unknown",
+      "observations": [],
+      "assumptions": [],
+      "basis": null
+    },
+    "drift": {
+      "tires": "drift",
+      "state": "planned",
+      "surface": "unknown",
+      "observations": [],
+      "assumptions": [],
+      "basis": null
+    }
+  }
+}

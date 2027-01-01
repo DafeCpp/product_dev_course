@@ -1,0 +1,2 @@
+vehicle_id,revision,assembly_state,component_id,parameter,value,unit,uncertainty,method,repeat,date,evidence,notes,resolution
+synthetic,example,fixture,scales,FL,0.400,kg,unknown,level_platform,1,2026-01-01,synthetic-only,пример удалить перед заполнением,0.001
