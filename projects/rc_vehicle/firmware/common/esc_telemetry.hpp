@@ -22,6 +22,8 @@ struct EscTelemetry {
   int32_t tachometer{0};        ///< Счётчик коммутаций (6 на эл. оборот)
   uint8_t fault_code{0};        ///< Код ошибки ESC (0 — нет ошибки)
   uint32_t age_ms{0};           ///< Возраст снимка на момент чтения [мс]
+  uint64_t rx_us{};             // Complete CRC-valid reply, monotonic clock
+  uint32_t sequence{}, session{}, rtt_us{};
 };
 
 }  // namespace rc_vehicle

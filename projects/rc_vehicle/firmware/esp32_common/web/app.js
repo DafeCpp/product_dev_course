@@ -80,6 +80,25 @@ const FIELD_OFFSETS = Object.freeze([
     { name: 'esc_t_fet',                 off: 152, type: 'f32' },
     { name: 'esc_valid',                 off: 156, type: 'u8'  },
     { name: 'esc_fault',                 off: 157, type: 'u8'  },
+    { name: 'esc_seq', off: 160, type: 'u32' },
+    { name: 'esc_rx_ms', off: 164, type: 'u32' },
+    { name: 'esc_age_ms', off: 168, type: 'u32' },
+    { name: 'esc_rtt_us', off: 172, type: 'u32' },
+    { name: 'v_drive', off: 176, type: 'f32' },
+    { name: 'vx_pred', off: 180, type: 'f32' },
+    { name: 'vx_after', off: 184, type: 'f32' },
+    { name: 'vy_pred', off: 188, type: 'f32' },
+    { name: 'v_motor', off: 192, type: 'f32' },
+    { name: 'speed_R', off: 196, type: 'f32' },
+    { name: 'speed_innovation', off: 200, type: 'f32' },
+    { name: 'speed_nis', off: 204, type: 'f32' },
+    { name: 'speed_received', off: 208, type: 'u32' },
+    { name: 'speed_accepted', off: 212, type: 'u32' },
+    { name: 'speed_rejected', off: 216, type: 'u32' },
+    { name: 'speed_mode', off: 220, type: 'u8' },
+    { name: 'speed_source', off: 221, type: 'u8' },
+    { name: 'speed_reason', off: 222, type: 'u8' },
+    { name: 'speed_tick', off: 223, type: 'u8' },
 ]);
 
 const MAX_FIELD_END = FIELD_OFFSETS.reduce((maxEnd, field) => {
@@ -253,7 +272,7 @@ export function parseBinaryLog(buffer) {
     const frameCount = view.getUint32(0, true);
     const frameSize = view.getUint32(4, true);
     if (frameCount === 0) throw new LogParseError('Нет данных телеметрии');
-    if (frameSize < MAX_FIELD_END) {
+    if (frameSize !== 160 && frameSize < MAX_FIELD_END) {
         throw new LogParseError('Неподдерживаемый размер кадра: ' + frameSize);
     }
     const framesEnd = sectionEnd(buffer.byteLength, 8, frameCount, frameSize, 'кадров');
@@ -328,6 +347,7 @@ export function parseBinaryLog(buffer) {
     for (let index = 0; index < frameCount; index++) {
         const base = 8 + index * frameSize;
         frames.push(FIELD_OFFSETS.map(field => {
+            if (field.off >= frameSize) return ''; // v2 lacks rotor timestamps
             const offset = base + field.off;
             if (field.type === 'u32') return view.getUint32(offset, true);
             if (field.type === 'u8') {

@@ -8,6 +8,7 @@
 #include "control_components.hpp"  // rc_vehicle::TelemetrySnapshot, BuildTelemJson
 #include "crash_logger.hpp"
 #include "diagnostics_reporter.hpp"  // rc_vehicle::DiagnosticsSnapshot, EmitDiagnostics
+#include "drive_speed_profile.hpp"
 #include "esp_log.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
@@ -434,6 +435,13 @@ std::optional<RcCommand> VehicleControlPlatformEsp32::GetRc() {
 
 std::optional<RcInputStats> VehicleControlPlatformEsp32::GetRcStats() {
   return RcInputGetStats();
+}
+
+DriveSpeedProfile VehicleControlPlatformEsp32::GetDriveSpeedProfile()
+    const noexcept {
+  return PwmControlGetMotorConfig().profile == MotorProfile::VescPwm
+             ? kDriveSpeedProfile
+             : DriveSpeedProfile{};
 }
 
 std::optional<EscTelemetry> VehicleControlPlatformEsp32::GetEscTelemetry() {

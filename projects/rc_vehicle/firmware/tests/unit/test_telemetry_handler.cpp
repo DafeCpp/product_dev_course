@@ -313,6 +313,9 @@ TEST(BuildTelemJsonTest, EscBlockOnlyWhenAvailable) {
 
   snap.esc_available = true;
   snap.esc.erpm = -23456.0f;
+  snap.drive.sequence = UINT32_MAX;
+  snap.drive.drive = -2.5f;
+  snap.drive.accepted = 7;
   snap.esc.input_voltage_v = 11.8f;
   snap.esc.motor_current_a = 12.34f;
   snap.esc.input_current_a = -2.5f;
@@ -325,6 +328,14 @@ TEST(BuildTelemJsonTest, EscBlockOnlyWhenAvailable) {
   std::string json = BuildTelemJson(snap);
   cJSON* root = cJSON_Parse(json.c_str());
   ASSERT_NE(root, nullptr);
+  auto* drive = cJSON_GetObjectItem(root, "drive_speed");
+  ASSERT_NE(drive, nullptr);
+  EXPECT_DOUBLE_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(drive, "esc_seq")),
+                   UINT32_MAX);
+  EXPECT_DOUBLE_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(drive, "v_drive")),
+                   -2.5);
+  EXPECT_DOUBLE_EQ(
+      cJSON_GetNumberValue(cJSON_GetObjectItem(drive, "speed_accepted")), 7);
   cJSON* esc = cJSON_GetObjectItem(root, "esc");
   ASSERT_NE(esc, nullptr);
   EXPECT_DOUBLE_EQ(cJSON_GetObjectItem(esc, "erpm")->valuedouble, -23456.0);

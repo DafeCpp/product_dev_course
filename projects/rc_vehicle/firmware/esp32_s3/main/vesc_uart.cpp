@@ -21,6 +21,7 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static rc_vehicle::EscTelemetry s_last{};
 static int64_t s_last_us = 0;  // 0 — ответов ещё не было
 static bool s_started = false;
+static uint32_t s_session = 0;
 
 static void PollOnce(rc_vehicle::vesc::PacketParser& parser) {
   uint8_t req[8];
@@ -30,7 +31,9 @@ static void PollOnce(rc_vehicle::vesc::PacketParser& parser) {
   // Хвост прошлого ответа (пришёл после таймаута) не должен склеиться с новым.
   uart_flush_input(kPort);
   parser.Reset();
-  uart_write_bytes(kPort, req, req_len);
+  const int64_t request_us = esp_timer_get_time();
+  if (uart_write_bytes(kPort, req, req_len) != static_cast<int>(req_len))
+    return;
 
   const int64_t deadline_us =
       esp_timer_get_time() + static_cast<int64_t>(kResponseTimeoutMs) * 1000;
@@ -49,7 +52,12 @@ static void PollOnce(rc_vehicle::vesc::PacketParser& parser) {
       if (!telem) continue;  // чужой пакет — ждём свой до дедлайна
       const int64_t now_us = esp_timer_get_time();
       taskENTER_CRITICAL(&s_lock);
+      const uint32_t sequence = s_last.sequence + 1;
       s_last = *telem;
+      s_last.sequence = sequence;
+      s_last.session = s_session;
+      s_last.rx_us = now_us;
+      s_last.rtt_us = static_cast<uint32_t>(now_us - request_us);
       s_last_us = now_us;
       taskEXIT_CRITICAL(&s_lock);
       return;
@@ -60,6 +68,12 @@ static void PollOnce(rc_vehicle::vesc::PacketParser& parser) {
 static void VescPollTask(void* arg) {
   (void)arg;
   rc_vehicle::vesc::PacketParser parser;
+  // A new task has its own sequence space. Do not republish a cached reply.
+  taskENTER_CRITICAL(&s_lock);
+  ++s_session;
+  s_last = {};
+  s_last_us = 0;
+  taskEXIT_CRITICAL(&s_lock);
   TickType_t last_wake = xTaskGetTickCount();
   uint32_t polls = 0;
   for (;;) {

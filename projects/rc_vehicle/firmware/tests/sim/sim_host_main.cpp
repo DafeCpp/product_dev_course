@@ -117,7 +117,11 @@ rc_vehicle::KidsPreset ParseKidsPreset(std::string_view s) {
   return rc_vehicle::KidsPreset::Custom;
 }
 
+int ReplayDriveSpeed();
+
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--drive-speed-replay")
+    return ReplayDriveSpeed();
   bool batch = false;
   bool identity_calib = false;
   bool inverted_z_calib = false;

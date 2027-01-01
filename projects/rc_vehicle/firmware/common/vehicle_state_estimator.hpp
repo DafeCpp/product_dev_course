@@ -62,6 +62,7 @@ struct VehicleStateEstimatorInput {
   // Мотор-модель ведёт counterfactual-газ (Kids speed limiter срезает PWM):
   // её ускорение не годится как якорь TiltEstimator (LOS-369).
   bool motor_model_counterfactual{false};
+  DriveSpeedInput drive{};
 };
 
 /** Immutable result consumed by control, stabilization and telemetry stages. */
@@ -100,6 +101,7 @@ struct VehicleStateEstimate {
   bool lateral_accel_valid{false};
   ZuptStatus zupt_status{ZuptStatus::NotEvaluated};
   bool ekf_diverged{false};
+  DriveSpeedLog drive{};
 };
 
 /**
@@ -183,6 +185,7 @@ class VehicleStateEstimator {
   float wheel_speed_ms_{0.0f};
   WheelspinDetector wheelspin_;
   GripLossDetector grip_;
+  DriveSpeedFusion drive_;
 #ifdef RC_PROFILE_LOOP
   VehicleStateEstimatorProfile profile_;
 #endif

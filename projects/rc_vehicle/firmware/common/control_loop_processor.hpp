@@ -176,6 +176,11 @@ class ControlLoopProcessor {
   // prof_outliers_ below, which use the real entry-to-entry period and are
   // what actually answers "did we miss our target Hz this tick".
   uint64_t prof_step_max_us_{0};
+  // Upper quantile in 20 us bins. Last bin includes all overruns.
+  uint32_t step_bins_[102]{};
+  uint32_t step_misses_{};
+  uint32_t step_samples_{};
+  void RecordBudget(uint64_t us) noexcept;
   // GetTimeUs() timestamp of this Step() call's entry, captured by
   // PROF_START() — persists across calls so the NEXT call can compute the
   // real entry-to-entry period at microsecond resolution. 0 sentinel means

@@ -1024,3 +1024,10 @@ python -m pytest -p simlib.pytest_replay --force-replay=trails.html reports/forc
 
 Браузерный тест в `tests/test_force_replay.py` выполняется при наличии
 Python-пакета Playwright и системного Chromium (команда `chromium`).
+
+### LOS-596. Сравнение скорости по eRPM
+
+С собранным sim_host запустите `python -m reports.drive_speed` из этой папки.
+[Методика, фиксированные входы, результаты и ограничения](reports/los-596.md)
+описывают режимы off, shadow и fused. Профиль для платы генерируется
+[отдельно из паспорта машины](../../docs/motor_profiles.md).
