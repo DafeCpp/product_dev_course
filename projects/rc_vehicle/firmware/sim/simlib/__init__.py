@@ -7,6 +7,7 @@
 
 from .closed_loop import ClosedLoopSim
 from .frame import SensorFrame
+from .imu_timing import ImuTiming
 from .profiles import (
     Profile,
     ProfileError,
@@ -57,6 +58,7 @@ from .vehicle_model import StepOutput, VehicleModel, VehicleState
 
 __all__ = [
     "ClosedLoopSim",
+    "ImuTiming",
     "Profile",
     "ProfileError",
     "Provenance",
