@@ -95,6 +95,7 @@ class VehicleModel:
         self.local_mu: tuple[float, ...] | None = None
         if vesc and not self.p.four_wheel and self.p.wheel_inertia_eq_kg_m2 <= 0:
             raise ValueError("VESC требует wheel_radius_m и wheel_inertia_eq_kg_m2 > 0")
+        self._bench_nm: float | None = None
         self.bench_normals: tuple[float, ...] | None = None
         if vesc and self.p.longitudinal_ns_m:
             if vesc.damping_ns_m or vesc.efficiency != 1:
@@ -102,7 +103,7 @@ class VehicleModel:
                     "Use ideal VESC gearing with mechanical losses in driveline"
                 )
             if self.p.shaft_4wd and (
-                vesc.pole_pairs != 2
+                vesc.pole_pairs != self.p.motor_pole_pairs
                 or not math.isclose(
                     vesc.gear_ratio,
                     shaft.Gears.from_params(self.p).ratio,
@@ -110,7 +111,7 @@ class VehicleModel:
                 )
             ):
                 raise ValueError(
-                    "VESC ratio or pole pairs conflict with Himoto profile"
+                    "VESC ratio or pole pairs conflict with shaft profile"
                 )
         self.vesc = VescDrive(vesc) if vesc else None
         self.lateral_stats: lateral.Diagnostics | None = None
@@ -207,6 +208,22 @@ class VehicleModel:
         return math.radians(self.state.servo_deg)
 
     # ── Шаг интегрирования ───────────────────────────────────────────────────
+    def step_torque(self, dt: float, motor_nm: float, steering: float) -> FourWheelOutput:
+        """One bench step at signed rotor torque, including any contact retries."""
+        if not self.p.shaft_4wd or self.vesc or not math.isfinite(motor_nm):
+            raise ValueError("Expected finite rotor torque on a rigid shaft without ESC")
+        self._bench_nm = motor_nm
+        try:
+            return self.step(dt, 0., steering)
+        finally:
+            self._bench_nm = None
+
+    def _reference_speed(self, patches):
+        # The ESC gear ratio refers to the front carrier even for GF != GR.
+        if self.p.shaft_4wd:
+            return sum(self.state.omega[:2]) / 2
+        return four_wheel.weighted(patches, self.state.omega)
+
     def step(self, dt: float, throttle: float, steering: float) -> StepOutput:
         p = self.p
         s = self.state
@@ -225,7 +242,7 @@ class VehicleModel:
             if dt == 0:
                 delta = math.radians(s.servo_deg)
                 patches = four_wheel.geometry(p, delta)
-                u = p.wheel_radius_m * four_wheel.weighted(patches, s.omega)
+                u = p.wheel_radius_m * self._reference_speed(patches)
                 vx = four_wheel.weighted(patches, (i.velocity(s.v, s.vy, s.r)[0]
                                                     for i in patches))
                 return FourWheelOutput(0., 0., s.r, s.v, delta, u, four_wheel.slip(u, vx))
@@ -389,7 +406,8 @@ class VehicleModel:
             self.motion = motion
 
         try:
-            self._motor_lag(dt, throttle)
+            if self._bench_nm is None:
+                self._motor_lag(dt, throttle)
             return self._step_four(dt, throttle, steering, grade)
         except (
             four_wheel.ContactConvergenceError,
@@ -442,12 +460,15 @@ class VehicleModel:
         patches = four_wheel.geometry(p, delta)
         mu = self.local_mu if self.local_mu is not None else (
             (p.tire_mu if p.tire_mu > 0 else math.inf,) * 4)
-        if self.vesc:
-            carrier = four_wheel.weighted(patches, s.omega)
-            # Free inertia at the carrier. Equal weights on the rigid shaft.
-            inertia = p.wheel_inertia_kg_m2 / sum(i.weight**2 for i in patches)
+        if self._bench_nm is not None:
+            torque = self._bench_nm * shaft.Gears.from_params(p).ratio
+            damping = 0.
+        elif self.vesc:
+            carrier = self._reference_speed(patches)
             if p.shaft_4wd:
-                inertia += shaft.common_inertia(p)
+                inertia = shaft.free_inertia(p)
+            else:
+                inertia = p.wheel_inertia_kg_m2 / sum(i.weight**2 for i in patches)
             torque = self.vesc.step(dt, throttle, carrier, inertia)
             damping = self.vesc.c.damping_ns_m
             if self.vesc.c.wheels_up:
@@ -491,7 +512,7 @@ class VehicleModel:
         # Shaft telemetry uses the reference radius even when the front
         # tires differ. Keep local u for contact forces and per-wheel slip.
         if p.longitudinal_ns_m:
-            s.wheel_v = p.wheel_radius_m * four_wheel.weighted(patches, s.omega)
+            s.wheel_v = p.wheel_radius_m * self._reference_speed(patches)
         else:
             s.wheel_v = four_wheel.weighted(patches, (i.u for i in contacts))
         vx = four_wheel.weighted(patches, (i.vx for i in contacts))

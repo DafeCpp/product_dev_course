@@ -103,3 +103,15 @@ class VescConfig:
 
 HIMOTO_SAVED = VescConfig(gear_ratio=18.0)
 HIMOTO_SIL = replace(HIMOTO_SAVED, source="vesc_pwm", drive_scale=1.0, brake_scale=1.0)
+
+
+def hsp_bench(gear_ratio: float) -> VescConfig:
+    """Synthetic 2S current bench only, no hardware settings."""
+    return VescConfig(
+        gear_ratio=gear_ratio, pole_pairs=1, resistance_ohm=0.06,
+        inductance_h=25e-6, flux_wb=0.0029, drive_a=6, brake_a=3,
+        discharge_a=4, charge_a=0, voc_v=7.6, cut_start_v=7, cut_end_v=6.6,
+        regen_start_v=8.1, regen_end_v=8.4, max_erpm=18000,
+        battery_ohm=0.04, power_w=30, drive_scale=1, brake_scale=1,
+        source="vesc_pwm", efficiency=1, damping_ns_m=0,
+    )

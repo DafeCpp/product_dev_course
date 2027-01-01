@@ -1,7 +1,7 @@
-"""LOS-593. Rigid 4WD with identical final drives and two open differentials.
+"""LOS-593/595. Rigid 4WD with two axle differentials.
 
 All signs are forward-positive. The first independent speed is expressed
-at the carriers (shaft/final), the other two are half-differences.
+at the front carrier (shaft/front final), the other two are half-differences.
 """
 
 import math
@@ -10,15 +10,26 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from .sim_params import SimParams
-from .vesc_config import HIMOTO_SIL, VescConfig
-
-B = np.array([[1.0, 1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 0.0, 1.0], [1.0, 0.0, -1.0]])
+from .vesc_config import HIMOTO_SIL, VescConfig, hsp_bench
 
 
 @dataclass(frozen=True)
 class Gears:
     primary: float
     final: float
+    rear: float
+    pole_pairs: int
+    lock_front: bool
+    lock_rear: bool
+
+    @property
+    def ratios(self):
+        return self.ratio, self.primary * self.rear
+
+    @property
+    def k(self):
+        """Rear carrier speed per unit front carrier speed."""
+        return self.final / self.rear
 
     @property
     def ratio(self):
@@ -28,14 +39,28 @@ class Gears:
     def from_params(cls, p: SimParams):
         if not min(p.spur_teeth, p.pinion_teeth, p.ring_teeth, p.drive_teeth):
             raise ValueError("Missing gear teeth")
-        return cls(p.spur_teeth / p.pinion_teeth, p.ring_teeth / p.drive_teeth)
+        front = p.ring_teeth / p.drive_teeth
+        rear = p.rear_ring_teeth / p.rear_drive_teeth if p.rear_drive_teeth else front
+        return cls(
+            p.spur_teeth / p.pinion_teeth,
+            front,
+            rear,
+            int(p.motor_pole_pairs),
+            bool(p.lock_front),
+            bool(p.lock_rear),
+        )
 
 
 def catalog_vesc(p: SimParams) -> VescConfig:
     """VESC owns the ideal torque conversion. Mechanics owns all gear losses."""
+    g = Gears.from_params(p)
+    if g.pole_pairs == 1:
+        return hsp_bench(g.ratio)
+    if g.pole_pairs != HIMOTO_SIL.pole_pairs:
+        raise ValueError("No matching catalog motor, supply an explicit VescConfig")
     return replace(
         HIMOTO_SIL,
-        gear_ratio=Gears.from_params(p).ratio,
+        gear_ratio=g.ratio,
         efficiency=1.0,
         damping_ns_m=0.0,
     )
@@ -51,21 +76,28 @@ class Speeds:
     delta: tuple[float, float]
     mismatch: float
 
+    @property
+    def modes(self):
+        # Keep LOS-593 delta (L-R) for existing logs.
+        return tuple(-x / 2 for x in self.delta)
+
 
 def speeds(gears: Gears, omega) -> Speeds:
     fl, fr, rl, rr = omega
     f, r = (fl + fr) / 2, (rl + rr) / 2
-    mismatch = gears.final * (f - r)
+    if (gears.lock_front and fl != fr) or (gears.lock_rear and rl != rr):
+        raise ValueError("Incompatible locked differential speeds")
+    mismatch = gears.final * f - gears.rear * r
     if not math.isfinite(mismatch) or abs(mismatch) > 1e-8:
         raise ValueError(f"Incompatible rigid shaft speeds: {mismatch} rad/s")
-    shaft = gears.final * (f + r) / 2
+    shaft = gears.final * f
     motor = gears.primary * shaft
     return Speeds(
         tuple(omega),
         (f, r),
         shaft,
         motor,
-        motor * 60 / math.pi,
+        motor * gears.pole_pairs * 30 / math.pi,
         (fl - fr, rl - rr),
         mismatch,
     )
@@ -77,8 +109,26 @@ def common_inertia(p: SimParams) -> float:
     return (
         p.rotor_inertia * g.ratio**2
         + p.shaft_inertia * g.final**2
-        + 2 * p.carrier_inertia
+        + (1 + g.k**2) * p.carrier_inertia
     )
+
+
+def modes(p, g):
+    """Project physical wheel inertias onto the free modes only."""
+    active = [True, not g.lock_front, not g.lock_rear]
+    a = np.array([[1.0, -1, 0], [1.0, 1, 0], [g.k, 0, -1], [g.k, 0, 1]])[:, active]
+    j = p.wheel_inertia_kg_m2 * np.array(
+        [p.inertia_scale_fl, p.inertia_scale_fr, p.inertia_scale_rl, p.inertia_scale_rr]
+    )
+    mass = a.T @ (j[:, None] * a)
+    mass[0, 0] += common_inertia(p)
+    return active, a, j, mass
+
+
+def free_inertia(p):
+    """Apparent braking inertia including coupling to free differential modes."""
+    mass = modes(p, Gears.from_params(p))[3]
+    return 1 / np.linalg.inv(mass)[0, 0]
 
 
 @dataclass(frozen=True)
@@ -155,31 +205,29 @@ class Rotation:
         if p.shaft_4wd:
             self.gears = g = Gears.from_params(p)
             state = speeds(g, omega)
-            self.initial = np.array(
-                [state.shaft / g.final, state.delta[0] / 2, state.delta[1] / 2]
-            )
-            self.mass = np.array([4 * j + common_inertia(p), 2 * j, 2 * j])
+            active, self.map, self.j, self.mass = modes(p, g)
+            self.initial = np.array([state.carriers[0], *state.modes])[active]
             damping = np.array(
                 [
                     g.final**2 * p.shaft_damping,
                     4 * p.diff_damping_front,
                     4 * p.diff_damping_rear,
                 ]
-            )
-            applied = np.array([torque, 0.0, 0.0])
-            self.map = B
+            )[active]
+            applied = np.array([torque, 0.0, 0.0])[active]
         else:
             # Matched tire law for comparison with the independent divider.
             self.initial = np.array(omega)
-            self.mass = np.full(4, j)
+            self.j = np.full(4, j)
+            self.mass = np.diag(self.j)
             damping = np.zeros(4)
             share = p.drive_front_share
             applied = torque * np.array([share, share, 1 - share, 1 - share]) / 2
             self.map = np.eye(4)
         rb = self.radius[:, None] * self.map
-        effective = self.mass + dt * damping
-        self.free = (self.mass * self.initial + dt * applied) / effective
-        self.response = (dt / effective[:, None]) * rb.T
+        effective = self.mass + dt * np.diag(damping)
+        self.free = np.linalg.solve(effective, self.mass @ self.initial + dt * applied)
+        self.response = np.linalg.solve(effective, dt * rb.T)
         self.free_u = rb @ self.free
         # Fx = clip(C*(Rω - vx), ±μN). 1/C resolves the redundant rolling
         # constraint and admits finite scrub even without a Coulomb cap.
@@ -193,7 +241,7 @@ class Rotation:
         nu = self.free - self.response @ fx
         omega = self.map @ nu
         alpha = (nu - self.initial) / self.dt
-        output = self.p.wheel_inertia_kg_m2 * (self.map @ alpha) + self.radius * fx
+        output = self.j * (self.map @ alpha) + self.radius * fx
         if not self.p.shaft_4wd:
             return omega, output, None
         p, g = self.p, self.gears
@@ -201,7 +249,7 @@ class Rotation:
         front, rear = output.reshape(2, 2).sum(axis=1)
         inputs = (
             (front + p.carrier_inertia * alpha[0]) / g.final,
-            (rear + p.carrier_inertia * alpha[0]) / g.final,
+            (rear + p.carrier_inertia * alpha[0] * g.k) / g.rear,
         )
         shaft_nm = self.torque / g.final
         error = shaft_nm - sum(inputs) - p.shaft_damping * end.shaft
@@ -222,7 +270,7 @@ class Rotation:
             shaft_nm * end.shaft,
             tuple(t * end.shaft for t in inputs),
             losses,
-            float(self.mass @ np.square(nu)) / 2,
+            float(nu @ self.mass @ nu) / 2,
             abs(error),
             end.shaft / g.final * p.wheel_radius_m - body_speed,
         )

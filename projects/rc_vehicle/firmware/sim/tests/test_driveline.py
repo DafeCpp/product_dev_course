@@ -387,13 +387,13 @@ def test_dynamic_work():
             w, _, z = r.finish(load, 0)
             # Backward Euler takes a nonnegative numerical energy increment.
             dq = (
-                np.array([z.speeds.carriers[0], *(np.array(z.speeds.delta) / 2)])
+                np.array([z.speeds.carriers[0], *z.speeds.modes])
                 - r.initial
             )
-            energy = 0.5 * r.mass @ np.square(r.initial)
+            energy = 0.5 * r.initial @ r.mass @ r.initial
             work = DT * (z.motor_w - z.loss_w - w @ (load * r.radius))
             assert work == pytest.approx(
-                z.kinetic_j - energy + 0.5 * r.mass @ np.square(dq), abs=1e-12
+                z.kinetic_j - energy + 0.5 * dq @ r.mass @ dq, abs=1e-12
             )
             assert abs(z.speeds.mismatch) < 1e-9
 

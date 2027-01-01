@@ -9,6 +9,15 @@ from dataclasses import dataclass
 
 SHAFT_FIELDS = frozenset(
     [
+        "motor_pole_pairs",
+        "rear_drive_teeth",
+        "rear_ring_teeth",
+        "lock_front",
+        "lock_rear",
+        "inertia_scale_fl",
+        "inertia_scale_fr",
+        "inertia_scale_rl",
+        "inertia_scale_rr",
         "shaft_4wd",
         "pinion_teeth",
         "spur_teeth",
@@ -159,6 +168,16 @@ class SimParams:
     droop_rear: float = 0.0
 
     # LOS-593. SI, inertias at their named shafts, one final pair per axle.
+    # LOS-595. An omitted rear pair (0, 0) follows the front.
+    motor_pole_pairs: float = 2.0
+    rear_drive_teeth: float = 0.0
+    rear_ring_teeth: float = 0.0
+    lock_front: float = 0.0
+    lock_rear: float = 0.0
+    inertia_scale_fl: float = 1.0
+    inertia_scale_fr: float = 1.0
+    inertia_scale_rl: float = 1.0
+    inertia_scale_rr: float = 1.0
     shaft_4wd: float = 0.0
     pinion_teeth: float = 0.0
     spur_teeth: float = 0.0
@@ -188,8 +207,24 @@ class SimParams:
             v = getattr(self, key)
             if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
                 raise ValueError(f"Invalid driveline parameter {key}")
+            if key in ("rear_drive_teeth", "rear_ring_teeth") and not v:
+                continue
             if key.endswith("_teeth") and (v != int(v) or (self.shaft_4wd and v < 1)):
                 raise ValueError(f"Expected positive integer {key}")
+        if bool(self.rear_drive_teeth) != bool(self.rear_ring_teeth):
+            raise ValueError("Specify a complete rear gear pair")
+        if self.motor_pole_pairs < 1 or self.motor_pole_pairs != int(self.motor_pole_pairs):
+            raise ValueError("Expected integer motor pole pairs")
+        if any(k not in (0, 1) for k in (self.lock_front, self.lock_rear)):
+            raise ValueError("Invalid differential lock")
+        scales = (self.inertia_scale_fl, self.inertia_scale_fr,
+                  self.inertia_scale_rl, self.inertia_scale_rr)
+        if min(scales) <= 0:
+            raise ValueError("Expected positive inertia scales")
+        if not self.shaft_4wd and (
+            self.lock_front or self.lock_rear or any(x != 1 for x in scales)
+        ):
+            raise ValueError("Locks and asymmetric inertias require rigid shaft")
         if self.shaft_4wd not in (0, 1) or self.front_radius_scale <= 0:
             raise ValueError("Invalid shaft switch or radius")
         if self.shaft_4wd and not self.longitudinal_ns_m:

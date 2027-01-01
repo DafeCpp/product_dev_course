@@ -32,7 +32,7 @@ from simlib.profiles import CATEGORIES
 EXPECTED = {
     "default", "fitted_2026_07_18", "fitted_dynamic_2026_07_18",
     "fitted_2026_08_02",
-    "light", "heavy", "drift", "four_wheel", "suspension", "himoto_sct16_catalog",
+    "light", "heavy", "drift", "four_wheel", "suspension", "himoto_sct16_catalog", "hsp_94123_bench",
 }
 _SIM_DIR = Path(__file__).resolve().parent.parent
 
@@ -358,7 +358,7 @@ def test_drift_requires_dynamic():
 def test_only_dynamic_profiles_recommend_dynamic():
     for info in list_profile_infos():
         assert info.recommended_dynamic == (
-            info.name in {"drift", "fitted_dynamic_2026_07_18", "four_wheel", "suspension", "himoto_sct16_catalog"})
+            info.name in {"drift", "fitted_dynamic_2026_07_18", "four_wheel", "suspension", "himoto_sct16_catalog", "hsp_94123_bench"})
 
 
 # ── Интеграция ───────────────────────────────────────────────────────────────
@@ -430,7 +430,7 @@ def test_cli_list_profiles():
 def test_height_and_legacy_geometry(tmp_path):
     for profile in list_profile_infos():
         p = profile.params
-        assert p.com_height_m == ({"suspension": 0.06, "himoto_sct16_catalog": 0.035}.get(profile.name, 0))
+        assert p.com_height_m == ({"suspension": 0.06, "himoto_sct16_catalog": 0.035, "hsp_94123_bench": 0.026}.get(profile.name, 0))
         assert p.com_a + p.com_b == pytest.approx(p.wheelbase_L)
     p = load_profile(_write(tmp_path, _valid()))
     assert p.com_height_m == 0
