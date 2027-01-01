@@ -24,6 +24,55 @@
 - `simlib/frame.py` — `SensorFrame.to_csv()`: формат кадра **совпадает** с
   протоколом `sim_host` (FW-S2.1, `ParseInputLine`). Бинд к exe — в FW-S2.5.
 
+## Привод Himoto BLDC и VESC (LOS-584)
+
+Опция `vesc=` у `VehicleModel` и `ClosedLoopSim` подключает привод к механике
+LOS-583. Без неё сохраняются прежние профили, подгонка, протокол и выходы.
+Пример запуска из `firmware/sim` с синтетической механикой:
+
+```python
+from dataclasses import replace
+from simlib import SimParams, VehicleModel
+from simlib.vesc_config import HIMOTO_SAVED, HIMOTO_SIL, VescConfig
+
+p = SimParams(mass=2, wheel_radius_m=0.04, wheel_inertia_eq_kg_m2=0.00048, tire_mu=0.9)
+car = VehicleModel(p, dynamic=True, vesc=HIMOTO_SIL)
+for i in range(600):
+    out = car.step(0.002, 0 if i < 100 else 0.6, 0)
+print(car.vesc.request, car.vesc.last, out.speed)
+
+bench = VehicleModel(p, vesc=replace(HIMOTO_SIL, source="bench", wheels_up=True))
+bench.vesc.command(4)  # знаковый ток, А
+bench.step(0.002, 0, 0)
+print(bench.vesc.read_values())
+bench.vesc.command(2, brake=True)  # модуль тормозного тока, А
+bench.step(0.002, 0, 0)
+```
+
+- `vesc_pwm` получает применённый выход контроллера `row["throttle"]` →
+  инверсия и deadband [профиля ESP32](../../docs/motor_profiles.md) →
+  импульс 1000/1500/2000 мкс каждые 20 мс → независимая калибровка PPM,
+  hyst, кривая, рампа, автомат реверса → ток. Обрыв задаёт
+  `car.vesc.ppm_connected = False`. В замкнутом контуре разрешён только этот вход.
+- `bench` принимает команду до следующей или таймаута, требует нулевого
+  throttle. Оба пути ведут в один FOC → момент передачи → контакт шин.
+  `wheels_up=True` задаёт Fx = 0. Ошибку задаёт `set_fault(True)`.
+  Диагностика привода доступна только в Python.
+- `HIMOTO_SAVED` содержит [сохранённые лимиты стенда](../../docs/himoto_foc_bench.md)
+  с нулевыми масштабами. `HIMOTO_SIL` включает оба масштаба на 100% и PPM.
+  Токи тяги/тормоза 10/5 А, разряда/заряда 5/0 А, предел ±50 000 eRPM.
+  Измеренные параметры обмоток заданы в Ом, Гн и Вб. G = 18, КПД 0,9,
+  батарея 11,5 В с 0,05 Ом, PPM и механика примера — допущения SIL.
+  Обязательны положительные G, радиус в м и суммарная инерция в кг·м².
+  Отдельный JSON `vesc-si-1` записывает `HIMOTO_SIL.save(path)`,
+  читает `VescConfig.load(path)`. Единицы указаны в именах полей.
+
+Ориентир — [VESC 6.06, 94b305e](https://github.com/vedderb/bldc/tree/94b305ec124b67b0161f2d3d85c4d5b35e48edc5).
+Стационарный FOC предполагает известное положение ротора. Быстрые переходы,
+срыв sensorless-старта и замыкание фаз исключены. При запрете заряда это
+может существенно удлинить тормозной путь. [Расчёт, ограничения, воспроизведение
+и графики 18 опытов](reports/los-584.md).
+
 ## Инерция ведущих колёс (LOS-583)
 
 При `wheel_inertia_eq_kg_m2 = 0` сохраняется прежний расчёт с

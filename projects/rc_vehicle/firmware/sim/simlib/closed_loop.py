@@ -14,6 +14,7 @@ from .profiles import get_profile
 from .sensors import RoadNoiseModel, make_frame
 from .sim_host_runner import OversteerReplayConfig
 from .sim_params import SimParams
+from .vesc_config import VescConfig
 from .vehicle_model import StepOutput, VehicleModel
 
 
@@ -54,7 +55,9 @@ class ClosedLoopSim:
                  lpf_cutoff_hz: float | None = None,
                  com_offset: tuple[float, float] | None = None,
                  start_com_calib_at_ms: int | None = None,
-                 *, physics_dt_us: int | None = 500):
+                 *, physics_dt_us: int | None = 500, vesc: VescConfig | None = None):
+        if vesc and vesc.source != "vesc_pwm":
+            raise ValueError("ClosedLoopSim требует vesc_pwm")
         if physics_dt_us is not None and (
                 type(physics_dt_us) is not int or physics_dt_us <= 0):
             raise ValueError("physics_dt_us должен быть целым числом > 0")
@@ -62,7 +65,7 @@ class ClosedLoopSim:
         self.p = (params if params is not None
                   else get_profile(DEFAULT_CLOSED_LOOP_PROFILE))
         self.model = VehicleModel(self.p, dynamic=dynamic, slope_deg=slope_deg,
-                                  bank_deg=bank_deg)
+                                  bank_deg=bank_deg, vesc=vesc)
         # StepOutput предыдущего тика → сенсоры текущего кадра (на старте — покой).
         self.last_out = StepOutput(0.0, 0.0, 0.0, 0.0, 0.0)
         self.road_noise = RoadNoiseModel(self.p, noise_seed) if sensor_noise else None
