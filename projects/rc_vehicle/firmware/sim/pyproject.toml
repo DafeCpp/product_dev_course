@@ -16,7 +16,7 @@ dev = ["pytest>=8", "matplotlib>=3.7"]
 packages = ["simlib"]
 
 [tool.setuptools.package-data]
-simlib = ["data/profiles/*.json", "data/profiles/*.md"]
+simlib = ["data/profiles/*.json", "data/profiles/*.md", "force_replay.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

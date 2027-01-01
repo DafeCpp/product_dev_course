@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RC / Повтор тестов</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b111c;color:#eef6ff;font:15px system-ui;font-variant-numeric:tabular-nums}
+main{max-width:1120px;padding:3vw;margin:auto}
+header,nav,section,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(20px,3vw,30px);letter-spacing:-.04em;margin:0 auto 0 0}
+small,footer{color:#afc0d3;font-size:13px}
+b{color:#6be3d3}
+select,button{background:#1b293c;border:1px solid #35445a;border-radius:8px;color:inherit;padding:10px;font:inherit;cursor:pointer;min-width:0}
+select{max-width:100%}
+button:hover{border-color:#6be3d3}
+#test{flex:1;font:14px monospace}
+nav{margin:20px 0 12px}
+#scene{height:clamp(300px,44vw,480px);cursor:grab;touch-action:none;border-radius:14px}
+canvas{display:block;width:100%;background:#111c2c}
+section{margin:16px 0;justify-content:space-between}
+section span{display:grid;gap:4px;font-size:19px;min-width:86px}
+#chart{height:92px;cursor:crosshair;border-radius:8px}
+input{width:100%;margin:6px 0 12px;accent-color:#6be3d3;cursor:pointer}
+#play{background:#6be3d3;color:#0b1825;font-weight:650;min-width:106px}
+footer{line-height:1.55;margin-top:18px}
+#clock{margin-right:auto}
+</style>
+<main>
+<header><h1><b>RC</b> / Повтор тестов</h1><small id="status"></small></header>
+<nav><select id="test" aria-label="Тест и машина"></select>
+<select id="camera" aria-label="Камера"><option>3D · следование</option><option>Вся трасса</option><option>Сверху</option></select></nav>
+<canvas id="scene" aria-label="Машина, траектория и силы в осях кузова"></canvas>
+<section>
+<span style="color:#ffb454"><small>Fx · продольная</small><strong></strong></span>
+<span style="color:#cd9aff"><small>Fy · боковая</small><strong></strong></span>
+<span><small>Fxy · модуль</small><strong></strong></span>
+<span><small>Скорость</small><strong></strong></span>
+<span><small>Скольжение</small><strong></strong></span>
+<span><small>Угол руля</small><strong></strong></span>
+</section>
+<canvas id="chart" aria-label="Продольная и боковая силы во времени"></canvas>
+<input type="range" min="0" step="1" id="seek" aria-label="Кадр">
+<div class="row"><button id="play">Пуск</button><button id="prev" aria-label="Назад на кадр">−1</button><button id="next" aria-label="Вперёд на кадр">+1</button>
+<output id="clock"></output>
+<select id="rate" aria-label="Скорость повтора"><option value=".1">0,1×</option><option value=".5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
+<footer>Перетащите сцену для поворота камеры. Стрелки показывают силы в центре масс по данным модели без тяжести. Белый пунктир — сумма Fx и Fy. Масштаб стрелок общий для заезда. Геометрия кузова условная.</footer>
+</main>
+<script>
+const runs=/*RUNS*/;
+const el=id=>document.getElementById(id);
+const test=el('test'), camera=el('camera'), seek=el('seek'), play=el('play');
+const colors=['#ffb454','#cd9aff','#f4faff'];
+const {cos,sin,hypot,min,max,PI}=Math;
+const fmt=(x,n=2)=>x.toFixed(n).replace('.',',');
+function surface(id){
+  const node=el(id), w=node.clientWidth,h=node.clientHeight,d=devicePixelRatio;
+  if(node.width!==Math.round(w*d)||node.height!==Math.round(h*d)){
+    node.width=Math.round(w*d);node.height=Math.round(h*d);
+  }
+  const ctx=node.getContext('2d');
+  ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);
+  return {ctx,w,h};
+}
+function path(ctx,points,color,width=1,fill=false){
+  ctx.beginPath();
+  points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+  if(fill){ctx.fillStyle=color;ctx.fill()}
+  else{ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()}
+}
+let preview,animation,frames,peak,duration,yaw=-.72,pitch=.65,drag,playing=false,start;
+function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b]){
+  const {ctx,w,h}=surface('scene');
+  const overview=camera.selectedIndex===1, top=camera.selectedIndex===2;
+  const az=top?0:yaw, tilt=top?PI/2:pitch;
+  const rotate=(X,Y)=>[X*cos(az)+Y*sin(az),Y*cos(az)-X*sin(az)];
+  let center=rotate(x,y), scale=min(w,h)*.54/(a+b+.24);
+  if(overview){
+    const xy=frames.map(f=>rotate(f[1],f[2]));
+    const bounds=[0,1].map(i=>xy.map(q=>q[i]));
+    center=bounds.map(q=>(max(...q)+min(...q))/2);
+    const [dx,dy]=bounds.map(q=>max(...q)-min(...q)+1.4);
+    scale=min(w/dx,h/(dy*sin(tilt)+.4));
+  }
+  function project([X,Y,Z=0]){
+    const [u,v]=rotate(X,Y);
+    return [w/2+(u-center[0])*scale,h*.54-((v-center[1])*sin(tilt)+Z*cos(tilt))*scale];
+  }
+  const local=(u,v,z=0)=>[x+u*cos(psi)-v*sin(psi),y+u*sin(psi)+v*cos(psi),z];
+  const extent=Math.ceil((w+h)/scale/sin(tilt));
+  const grid=max(.5,Math.ceil(extent/100)*.5);
+  for(const [i,j] of [[0,1],[1,0]]){
+    const mid=[x,y],base=Math.round(mid[i]/grid);
+    for(let n=-Math.ceil(extent/grid);n<=extent/grid;n++){
+      const segment=[-extent,extent].map(offset=>{
+        const q=mid.slice();q[i]=(base+n)*grid;q[j]+=offset;return project(q);
+      });
+      path(ctx,segment,(base+n)%4?'#1a2a3e':'#263950');
+    }
+  }
+  const trace=frames.map(f=>project([f[1],f[2]]));
+  ctx.setLineDash([4,5]);path(ctx,trace,'#7791aa',1.5);ctx.setLineDash([]);
+  path(ctx,trace.slice(0,+seek.value+1),'#53dcc8',2.5);
+  // Orthographic projection. Draw visible faces from far to near.
+  const faces=[];
+  function box(cx,cy,z,l,d,height,angle,palette){
+    const corners=[[-1,-1],[1,-1],[1,1],[-1,1]];
+    const layer=Z=>corners.map(([i,j])=>local(cx+i*l/2*cos(angle)-j*d/2*sin(angle),
+      cy+i*l/2*sin(angle)+j*d/2*cos(angle),Z));
+    const low=layer(z), high=layer(z+height);
+    function face(points,color){
+      const depth=points.reduce((sum,[X,Y,Z])=>sum-rotate(X,Y)[1]*cos(tilt)+Z*sin(tilt),0)/4;
+      faces.push({depth,points:points.map(project),color});
+    }
+    face(high,palette[0]);
+    corners.forEach((_,i)=>{
+      const j=(i+1)%4;
+      const [u]=rotate(high[j][0]-high[i][0],high[j][1]-high[i][1]);
+      if(u>0&&!top)face([low[i],low[j],high[j],high[i]],palette[1+i%2]);
+    });
+  }
+  const body=['#63dece','#188b88','#2da6a0'],dark=['#354861','#101726','#1c2a3c'];
+  for(const axle of [a,-b])for(const side of [-1,1]){
+    box(axle,side*.124,0,.104,.05,.092,axle>0?delta:0,dark);
+  }
+  box((a-b)/2,0,.048,a+b+.106,.193,.07,0,body);
+  box(0,0,.119,.19,.158,.044,0,dark);
+  box(-.018,0,.164,.108,.146,.01,0,body);
+  for(const side of [-1,1]){
+    box(a+.029,side*.062,.119,.022,.046,.006,0,['#f5fffa','#aedfde','#aedfde']);
+    box(-b-.03,side*.062,.119,.018,.046,.006,0,['#ff7369','#ec4542','#ec4542']);
+  }
+  for(const f of faces.sort((a,b)=>a.depth-b.depth))path(ctx,f.points,f.color,1,true);
+  const origin=project(local(0,0,.18));
+  function arrow(X,Y,index){
+    const factor=(overview?.52:.36)/peak;
+    const end=project(local(X*factor,Y*factor,.18));
+    const dx=end[0]-origin[0],dy=end[1]-origin[1],len=hypot(dx,dy);
+    if(len<1)return;
+    const head=min(12,len*.45);
+    const wing=s=>[end[0]-head*(dx+s*dy)/len,end[1]-head*(dy-s*dx)/len];
+    if(index===2)ctx.setLineDash([6,4]);
+    path(ctx,[origin,end],colors[index],index===2?2:4);
+    ctx.setLineDash([]);
+    path(ctx,[wing(.48),end,wing(-.48)],colors[index],1,true);
+  }
+  arrow(fx,0,0);arrow(0,fy,1);
+  if(fx&&fy)arrow(fx,fy,2);
+  ctx.fillStyle=colors[2];ctx.beginPath();ctx.arc(...origin,4,0,2*PI);ctx.fill();
+  ctx.fillStyle='#b8cedf';ctx.font='13px system-ui';
+  ctx.fillText('Сетка '+fmt(grid,1)+' м',16,24);
+}
+function draw(){
+  const i=+seek.value,f=frames[i];
+  scene(f);
+  const data=[fmt(f[7])+' Н',fmt(f[8])+' Н',fmt(hypot(f[7],f[8]))+' Н',
+    fmt(hypot(f[5],f[6]))+' м/с',fmt(f[9]*100,1)+' %',fmt(f[4]*180/PI,1)+'°'];
+  document.querySelectorAll('strong').forEach((node,j)=>node.textContent=data[j]);
+  el('clock').value=fmt(f[0],3)+' / '+fmt(duration,3)+' с';
+  const {ctx,w,h}=surface('chart');
+  const px=t=>w*t/(duration||1);
+  path(ctx,[[0,h/2],[w,h/2]],'#536881');
+  for(const j of [0,1]){
+    path(ctx,frames.map(row=>[px(row[0]),h/2-row[7+j]/peak*h*.43]),colors[j],2);
+  }
+  path(ctx,[[px(f[0]),0],[px(f[0]),h]],colors[2],2);
+}
+function stop(){preview=false;cancelAnimationFrame(animation);playing=false;play.textContent='Пуск'}
+function go(t){
+  let lo=0,hi=frames.length-1;
+  while(lo<hi){
+    const mid=Math.ceil((lo+hi)/2);
+    if(frames[mid][0]<=t)lo=mid;else hi=mid-1;
+  }
+  seek.value=lo;draw();
+}
+function tick(now){
+  if(!playing)return;
+  const t=(now-start)*el('rate').value/1000;
+  go(t);
+  if(t>=duration)stop();else animation=requestAnimationFrame(tick);
+}
+play.onclick=()=>{
+  if(playing)return stop();
+  if(preview||+seek.value===frames.length-1)seek.value=0;
+  preview=false;
+  playing=true;play.textContent='Ⅱ Пауза';
+  start=performance.now()-1000*frames[+seek.value][0]/el('rate').value;
+  animation=requestAnimationFrame(tick);
+};
+el('rate').onchange=()=>{if(playing){stop();play.click()}};
+seek.oninput=()=>{stop();draw()};
+for(const [id,step] of [['prev',-1],['next',1]]){
+  el(id).onclick=()=>{stop();seek.value=+seek.value+step;draw()};
+}
+el('chart').onclick=e=>{stop();go(duration*e.offsetX/e.target.clientWidth)};
+camera.onchange=draw;
+const canvas=el('scene');
+canvas.onpointerdown=e=>{
+  canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch];
+};
+canvas.onpointermove=e=>{
+  if(!drag||camera.selectedIndex===2)return;
+  yaw=drag[2]+(e.clientX-drag[0])*.009;
+  pitch=max(.3,min(1.48,drag[3]+(e.clientY-drag[1])*.007));draw();
+};
+canvas.onlostpointercapture=()=>drag=null;
+test.onchange=()=>{
+  stop();
+  const run=runs[test.selectedIndex];
+  frames=run.frames;duration=frames.at(-1)[0];
+  peak=max(.01,...frames.map(f=>hypot(f[7],f[8])));
+  seek.max=frames.length-1;
+  el('status').textContent=run.status.toUpperCase()+'  /  '+frames.length+' кадр.';
+  go(duration*.8);preview=true;
+};
+if(runs.length){
+  runs.forEach(run=>test.add(new Option(run.name+' · №'+run.car)));
+  test.onchange();window.onresize=draw;
+}else document.querySelector('main').textContent='Нет записанных шагов VehicleModel.step';
+</script>
+</html>
