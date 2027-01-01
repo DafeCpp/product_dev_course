@@ -236,3 +236,51 @@ def test_force_trails_in_browser():
         page.click("#prev")
         assert page.locator(".usage span").first.inner_text() == "—"
         browser.close()
+
+
+def test_wheel_history_in_browser():
+    import shutil
+
+    chromium = shutil.which("chromium")
+    if not chromium:
+        pytest.skip("Chromium is not installed")
+    playwright = pytest.importorskip("playwright.sync_api")
+
+    def frame(t, fx, fy, limit, slip):
+        row = [t, 0, 0, 0, 0, 0, 0, 0, 0, 0, .15, .15]
+        wheel = [.15, .09, 0, fx, fy, 10, 0, slip, 0, .04, 0, 0, limit]
+        other = [.15, -.09, 0, 1, 0, 10, 0, 0, 0, .04, 9, .9, 10]
+        return [*row, dict(FL=wheel, FR=other, RL=other, RR=other)]
+
+    frames = [frame(.1, 3, 4, 5, 0), frame(.3, 0, 0, 0, -.05),
+              frame(.4, 1, 0, None, .03), frame(1, 9.5, 0, 10, 0)]
+    runs = [dict(name="events", status="passed", car=1, frames=frames),
+            dict(name="body", status="passed", car=2, frames=[frames[0][:12]])]
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=chromium)
+        page = browser.new_page()
+        page.set_content(render(runs))
+        chart = page.locator("#timeline")
+        assert chart.locator(".curve").count() == 4
+        assert chart.locator(".curve").first.get_attribute("d").count("M") == 2
+
+        def band(kind, name="FL"):
+            return chart.locator(f".{kind}[data-wheel={name}]").get_attribute("d")
+
+        assert band("saturated").count("M") == 1
+        assert band("sliding") and not band("sliding", "FR")
+        saturated = band("saturated")
+        page.select_option("#threshold", ".1")
+        assert not band("sliding") and band("saturated") == saturated
+        page.select_option("#threshold", ".01")
+        assert band("sliding")
+        # Click near the second irregularly spaced sample, then seek to the end.
+        x = page.evaluate("timeX(.31)")
+        chart.click(position={"x": x, "y": 45})
+        assert page.input_value("#seek") == "1"
+        assert page.inner_text("#historyTime") == "0,300 с"
+        page.locator("#seek").press("End")
+        assert page.inner_text("#historyTime") == "1,000 с"
+        page.select_option("#test", index=1)
+        assert chart.is_hidden()
+        browser.close()
