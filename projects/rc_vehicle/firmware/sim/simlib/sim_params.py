@@ -7,6 +7,24 @@
 import math
 from dataclasses import dataclass
 
+SHAFT_FIELDS = frozenset(
+    [
+        "shaft_4wd",
+        "pinion_teeth",
+        "spur_teeth",
+        "drive_teeth",
+        "ring_teeth",
+        "rotor_inertia",
+        "shaft_inertia",
+        "carrier_inertia",
+        "shaft_damping",
+        "diff_damping_front",
+        "diff_damping_rear",
+        "longitudinal_ns_m",
+        "front_radius_scale",
+    ]
+)
+
 SUSPENSION_FIELDS = frozenset(
     [
         "suspension",
@@ -140,6 +158,21 @@ class SimParams:
     bump_rear: float = 0.0
     droop_rear: float = 0.0
 
+    # LOS-593. SI, inertias at their named shafts, one final pair per axle.
+    shaft_4wd: float = 0.0
+    pinion_teeth: float = 0.0
+    spur_teeth: float = 0.0
+    drive_teeth: float = 0.0
+    ring_teeth: float = 0.0
+    rotor_inertia: float = 0.0
+    shaft_inertia: float = 0.0
+    carrier_inertia: float = 0.0
+    shaft_damping: float = 0.0
+    diff_damping_front: float = 0.0
+    diff_damping_rear: float = 0.0
+    longitudinal_ns_m: float = 0.0
+    front_radius_scale: float = 1.0
+
     def __post_init__(self) -> None:
         self.validate_geometry()
 
@@ -151,6 +184,22 @@ class SimParams:
 
     def validate_geometry(self) -> None:
         self.validate_height()
+        for key in SHAFT_FIELDS:
+            v = getattr(self, key)
+            if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+                raise ValueError(f"Invalid driveline parameter {key}")
+            if key.endswith("_teeth") and (v != int(v) or (self.shaft_4wd and v < 1)):
+                raise ValueError(f"Expected positive integer {key}")
+        if self.shaft_4wd not in (0, 1) or self.front_radius_scale <= 0:
+            raise ValueError("Invalid shaft switch or radius")
+        if self.shaft_4wd and not self.longitudinal_ns_m:
+            raise ValueError(
+                "Rigid shaft requires finite positive longitudinal contact slope"
+            )
+        if self.longitudinal_ns_m and (not self.four_wheel or self.drag_coeff):
+            raise ValueError("Compliant contacts require four_wheel and drag_coeff=0")
+        if self.front_radius_scale != 1 and not self.longitudinal_ns_m:
+            raise ValueError("Radius experiment requires compliant contacts")
         for key in SUSPENSION_FIELDS:
             value = getattr(self, key)
             if type(value) not in (int, float) or not math.isfinite(value):

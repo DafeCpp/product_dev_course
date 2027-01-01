@@ -72,6 +72,19 @@
     "kt_rear": 0.0,
     "ct_rear": 0.0,
     "bump_rear": 0.0,
-    "droop_rear": 0.0
+    "droop_rear": 0.0,
+    "shaft_4wd": 0.0,
+    "pinion_teeth": 0.0,
+    "spur_teeth": 0.0,
+    "drive_teeth": 0.0,
+    "ring_teeth": 0.0,
+    "rotor_inertia": 0.0,
+    "shaft_inertia": 0.0,
+    "carrier_inertia": 0.0,
+    "shaft_damping": 0.0,
+    "diff_damping_front": 0.0,
+    "diff_damping_rear": 0.0,
+    "longitudinal_ns_m": 0.0,
+    "front_radius_scale": 1.0
   }
 }

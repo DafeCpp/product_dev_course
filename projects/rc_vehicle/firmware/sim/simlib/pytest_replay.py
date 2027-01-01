@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from functools import wraps
 from importlib.resources import files
 from pathlib import Path
-from typing import TypeAlias
 
 import pytest
 
@@ -15,7 +14,7 @@ from .vehicle_model import FourWheelOutput, StepOutput, VehicleModel
 
 # Contact fields after the six force/geometry values are angular speed,
 # signed slip, accumulated phase, radius, remaining grip (N), fraction and limit (N).
-WheelSample: TypeAlias = list[float | None]
+type WheelSample = list[float | None]
 
 
 def grip_limit(c: Contact) -> float | None:
@@ -37,7 +36,7 @@ def grip_margin(c: Contact) -> tuple[float | None, float | None]:
 
 # First 12 fields retain the chassis layout. Optional field 12 maps wheel
 # names to x, y, steering angle, wheel-local Fx, Fy and normal load.
-Frame: TypeAlias = list[float | dict[str, WheelSample]]
+type Frame = list[float | dict[str, WheelSample]]
 
 
 @dataclass
@@ -62,9 +61,10 @@ class Track:
                 # Integrate every solver output before any frame decimation.
                 phase = (self.phases.get(name, 0.) + dt * c.omega) % math.tau
                 self.phases[name] = phase
+                radius = p.wheel_radius_m * (p.front_radius_scale if name.startswith("F") else 1.)
                 wheels[name] = [
                     c.patch.x, c.patch.y, c.patch.delta, c.fx, c.fy, c.normal,
-                    c.omega, c.kappa, phase, p.wheel_radius_m, *grip_margin(c), grip_limit(c),
+                    c.omega, c.kappa, phase, radius, *grip_margin(c), grip_limit(c),
                 ]
             self.last.append(wheels)
         if self.count % self.stride == 0:

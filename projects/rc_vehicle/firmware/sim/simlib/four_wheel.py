@@ -4,6 +4,9 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import numpy as np
+
+from .driveline import Balance, Rotation
 from .lateral import axle_force
 from .load_transfer import LoadTransfer, distribute
 from .sim_params import SimParams
@@ -47,7 +50,11 @@ def geometry(p: SimParams, delta: float) -> tuple[Patch, ...]:
             0.5 if i % 2 == 0 else -0.5
         )
         angle = math.atan2(t, 1 - y * t / p.wheelbase_L) if p.ackermann else delta
-        share = p.drive_front_share if front else 1 - p.drive_front_share
+        share = (
+            0.5
+            if p.shaft_4wd
+            else (p.drive_front_share if front else 1 - p.drive_front_share)
+        )
         patches.append(
             Patch(
                 name,
@@ -89,6 +96,7 @@ class Solution:
     evaluations: int
     transfer: LoadTransfer | None
     vertical: Response | None = None
+    driveline: Balance | None = None
 
 
 class ContactConvergenceError(RuntimeError):
@@ -111,6 +119,7 @@ def solve(
     gravity: tuple[float, float],
     axle_loads: Callable[[float], tuple[float, float]],
     vertical: Midpoint | None = None,
+    prescribed: tuple[float, ...] | None = None,
 ) -> Solution:
     """Eliminate four spins analytically, solve just three total wrench equations."""
     from scipy.optimize import root
@@ -124,12 +133,24 @@ def solve(
         for patch, w, friction in zip(patches, omega, mu, strict=True)
     )
 
+    rotation = None
+    if p.longitudinal_ns_m:
+        # The drivetrain always uses FL FR RL RR regardless of patch order.
+        ordered = sorted(rows, key=lambda row: row[0])
+        rotation = Rotation(p, [row[2] for row in ordered], dt, torque)
+    if prescribed is not None and (
+        vertical
+        or len(prescribed) != 4
+        or not all(0 <= n < math.inf for n in prescribed)
+    ):
+        raise ValueError("Invalid bench loads or simultaneous suspension")
     # Exact lateral static equilibrium on a pure bank with straight wheels.
     # At zero slip angle the regularized rolling law would require creep.
     # Distribute the holding force in proportion to support (zero yaw moment).
     hold = None
     if (
         (p.lateral_load_transfer or vertical is not None)
+        and prescribed is None
         and gy
         and not gx
         and not torque
@@ -156,22 +177,39 @@ def solve(
         v = (xfree + a * yfree) / (1 + a * a)
         y = (yfree - a * xfree) / (1 + a * a)
         loads = None
-        if vertical is None:
+        if prescribed is not None:
+            normals = prescribed
+        elif vertical is None:
             loads = distribute(p, *axle_loads(fx_total / p.mass), fy_total)
             normals = loads.normals
         else:
             normals = vertical.solve(fx_total, fy_total)
+        info = None
+        if rotation:
+            local = np.array([patch.velocity(v, y, r)[0] for _, patch, _, _ in ordered])
+            bounds = np.array(
+                [
+                    friction * normals[i] if normals[i] > 0 else 0.0
+                    for i, _, _, friction in ordered
+                ]
+            )
+            longitudinal = rotation.contact(local, bounds)
+            if snapshot:
+                spin, side, info = rotation.finish(longitudinal, v)
         forces = []
         contacts = []
         for index, patch, w, friction in rows:
             vx, vy = patch.velocity(v, y, r)
             normal = float(normals[index])
             limit = friction * normal if normal > 0 else 0.0
-            drive = patch.weight * torque
-            drag = patch.weight * damping
-            # Required force for rolling at the *unknown end-of-step* velocity.
-            demand = mass * (radius * w - vx) / dt + drive / radius - drag * vx
-            fx = min(limit, max(-limit, demand))
+            if rotation:
+                fx = float(longitudinal[index])
+            else:
+                drive = patch.weight * torque
+                drag = patch.weight * damping
+                # Required force for rolling at the *unknown end-of-step* velocity.
+                demand = mass * (radius * w - vx) / dt + drive / radius - drag * vx
+                fx = min(limit, max(-limit, demand))
             reserve = math.sqrt(max(0.0, (limit - abs(fx)) * (limit + abs(fx))))
             alpha = math.atan2(-vy, max(abs(vx), 0.1))
             if hold is not None:
@@ -182,12 +220,25 @@ def solve(
                 fy = min(reserve, max(-reserve, patch.stiffness * alpha))
             forces.append(patch.wrench(fx, fy))
             if snapshot:
-                u = vx + dt * (demand - fx) / (mass + dt * drag)
-                mode = "free" if not limit else ("roll" if fx == demand else "slide")
+                if rotation:
+                    drive = float(side[index])
+                    angular = float(spin[index])
+                    u = float(rotation.radius[index]) * angular
+                    mode = (
+                        "free"
+                        if not limit
+                        else ("slide" if abs(fx) >= limit else "creep")
+                    )
+                else:
+                    u = vx + dt * (demand - fx) / (mass + dt * drag)
+                    mode = (
+                        "free" if not limit else ("roll" if fx == demand else "slide")
+                    )
+                    angular = u / radius
                 contacts.append(
                     Contact(
                         patch,
-                        u / radius,
+                        angular,
                         u,
                         vx,
                         vy,
@@ -206,6 +257,19 @@ def solve(
         actual = tuple(map(math.fsum, zip(*forces)))
         error = tuple(x - f for x, f in zip(wrench, actual))
         if snapshot:
+            if info:
+                error = (*error, info.residual)
+            if prescribed is not None:
+                return Solution(
+                    (v, y, r),
+                    tuple(contacts),
+                    actual,
+                    max(map(abs, error)),
+                    evaluations,
+                    None,
+                    None,
+                    info,
+                )
             if vertical is not None:
                 response = vertical.solve(*actual[:2], snapshot=True)
                 load_error = max(
@@ -219,6 +283,7 @@ def solve(
                     evaluations,
                     None,
                     response,
+                    info,
                 )
             assert loads is not None
             # Check load consistency against the final rotated forces too.
@@ -234,6 +299,8 @@ def solve(
                 max(*map(abs, error), load_error, balance),
                 evaluations,
                 loads,
+                None,
+                info,
             )
         return error
 
