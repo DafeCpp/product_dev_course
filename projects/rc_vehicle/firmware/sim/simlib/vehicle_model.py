@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass
 
 from .sim_params import SimParams
+from .vesc import VescDrive
+from .vesc_config import VescConfig
 from .wheel_contact import solve_contact
 
 # Границы чистых веток. Между ними плавно включаем боковую динамику.
@@ -52,7 +54,8 @@ class StepOutput:
 
 class VehicleModel:
     def __init__(self, params: SimParams | None = None, dynamic: bool = False,
-                 slope_deg: float = 0.0, bank_deg: float = 0.0):
+                 slope_deg: float = 0.0, bank_deg: float = 0.0,
+                 *, vesc: VescConfig | None = None):
         """slope_deg: продольный уклон (LOS-367), >0 — подъём в гору.
 
         Здесь — только физика скорости (тяжесть вдоль склона); реакцию опоры
@@ -67,6 +70,9 @@ class VehicleModel:
         """
         self.p = params or SimParams()
         self.p.validate_geometry()
+        if vesc and self.p.wheel_inertia_eq_kg_m2 <= 0:
+            raise ValueError("VESC требует wheel_radius_m и wheel_inertia_eq_kg_m2 > 0")
+        self.vesc = VescDrive(vesc) if vesc else None
         self.dynamic = dynamic
         self.state = VehicleState()
         self.slope_rad = math.radians(slope_deg)
@@ -108,10 +114,11 @@ class VehicleModel:
             return StepOutput(0.0, 0.0, s.r, s.v, math.radians(s.servo_deg),
                               s.wheel_v, self._slip_ratio())
 
-        # Мотор: ускорение первого порядка + линейное сопротивление.
-        # Точная дискретизация лага (устойчива при любом dt/τ, важно для fitting).
-        a_cmd = self._motor_accel_cmd(throttle)
-        s.accel += (a_cmd - s.accel) * (1.0 - math.exp(-dt / p.motor_tau))
+        if self.vesc is None:
+            # Мотор: ускорение первого порядка + линейное сопротивление.
+            # Точная дискретизация лага (устойчива при любом dt/τ, важно для fitting).
+            a_cmd = self._motor_accel_cmd(throttle)
+            s.accel += (a_cmd - s.accel) * (1.0 - math.exp(-dt / p.motor_tau))
         # long_accel — specific force по X корпуса (тяга минус сопротивление):
         # именно её меряет акселерометр. Тяжесть вдоль склона меняет скорость,
         # но акселерометром не видна (свободное падение по склону).
@@ -119,11 +126,19 @@ class VehicleModel:
         if p.wheel_inertia_eq_kg_m2 > 0:
             # Решатель уже обновляет обе скорости одним импульсом.
             low, high = self._traction_limits() if p.tire_mu > 0 else (-math.inf, math.inf)
+            if self.vesc is None:
+                torque = p.mass * p.wheel_radius_m * s.accel
+                damping = p.mass * p.drag_coeff
+            else:
+                torque = self.vesc.step(dt, throttle, s.wheel_v / p.wheel_radius_m,
+                                        p.wheel_inertia_eq_kg_m2)
+                damping = self.vesc.c.damping_ns_m
+                if self.vesc.c.wheels_up:
+                    low = high = 0.0
             s.wheel_v, s.v, force = solve_contact(
                 dt=dt, mass=p.mass, radius=p.wheel_radius_m,
                 inertia=p.wheel_inertia_eq_kg_m2, u=s.wheel_v, v=s.v,
-                q=s.r * s.vy - grade_accel, torque=p.mass * p.wheel_radius_m * s.accel,
-                damping=p.mass * p.drag_coeff,
+                q=s.r * s.vy - grade_accel, torque=torque, damping=damping,
                 force_min=p.mass * low, force_max=p.mass * high)
             long_accel = force / p.mass
         else:
