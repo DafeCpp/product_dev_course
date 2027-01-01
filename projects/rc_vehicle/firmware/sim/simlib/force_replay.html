@@ -25,12 +25,34 @@ input{width:100%;margin:6px 0 12px;accent-color:#6be3d3;cursor:pointer}
 #play{background:#6be3d3;color:#0b1825;font-weight:650;min-width:106px}
 footer{line-height:1.55;margin-top:18px}
 #clock{margin-right:auto}
+[hidden]{display:none!important}
+#controls{margin-bottom:12px}
+#controls input{width:auto;margin:0 6px}
+#values{width:100%;border-collapse:collapse;font-size:clamp(12px,2vw,15px)}
+td,th{text-align:right;padding:5px 2px;border-bottom:1px solid #263950}
+th:first-child{text-align:left}
+#contacts{margin:12px 0}
+#values td:nth-child(2){color:#ffb454}
+#values td:nth-child(3){color:#cd9aff}
+#values td:last-child{color:#65ccff}
 </style>
 <main>
 <header><h1><b>RC</b> / Повтор тестов</h1><small id="status"></small></header>
 <nav><select id="test" aria-label="Тест и машина"></select>
 <select id="camera" aria-label="Камера"><option>3D · следование</option><option>Вся трасса</option><option>Сверху</option></select></nav>
+<div id="controls" hidden class="row">
+<select id="mode" aria-label="Силы"><option>Все колёса</option><option>Кузов</option></select>
+<label><input type="checkbox" id="normal">Реакция опоры</label>
+<small id="hint"></small>
+</div>
 <canvas id="scene" aria-label="Машина, траектория и силы в осях кузова"></canvas>
+<div id="contacts" hidden>
+<table id="values">
+<thead><tr><th>Колесо</th><th>Fx, Н</th><th>Fy, Н</th><th>Fxy, Н</th><th>Fz, Н</th></tr></thead>
+<tbody></tbody>
+</table>
+</div>
+<small>Кузов · силы в осях машины</small>
 <section>
 <span style="color:#ffb454"><small>Fx · продольная</small><strong></strong></span>
 <span style="color:#cd9aff"><small>Fy · боковая</small><strong></strong></span>
@@ -44,13 +66,13 @@ footer{line-height:1.55;margin-top:18px}
 <div class="row"><button id="play">Пуск</button><button id="prev" aria-label="Назад на кадр">−1</button><button id="next" aria-label="Вперёд на кадр">+1</button>
 <output id="clock"></output>
 <select id="rate" aria-label="Скорость повтора"><option value=".1">0,1×</option><option value=".5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
-<footer>Перетащите сцену для поворота камеры. Стрелки показывают силы в центре масс по данным модели без тяжести. Белый пунктир — сумма Fx и Fy. Масштаб стрелок общий для заезда. Геометрия кузова условная.</footer>
+<footer>Перетащите сцену для поворота камеры. В режиме кузова стрелки показывают силы без тяжести в центре масс. График всегда относится к кузову. Белый пунктир — сумма Fx и Fy. Масштаб стрелок общий для заезда. Геометрия кузова условная.</footer>
 </main>
 <script>
 const runs=/*RUNS*/;
 const el=id=>document.getElementById(id);
 const test=el('test'), camera=el('camera'), seek=el('seek'), play=el('play');
-const colors=['#ffb454','#cd9aff','#f4faff'];
+const colors=['#ffb454','#cd9aff','#f4faff','#65ccff'];
 const {cos,sin,hypot,min,max,PI}=Math;
 const fmt=(x,n=2)=>x.toFixed(n).replace('.',',');
 function surface(id){
@@ -69,7 +91,25 @@ function path(ctx,points,color,width=1,fill=false){
   else{ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()}
 }
 let preview,animation,frames,peak,duration,yaw=-.72,pitch=.65,drag,playing=false,start;
-function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b]){
+const mode=el('mode'),normal=el('normal');
+let wheelPeak,normalPeak;
+function wheelTable(contacts){
+  const body=document.querySelector('#values tbody');
+  body.replaceChildren();
+  for(const [name,[,,,fx,fy,fz]] of Object.entries(contacts)){
+    const row=body.insertRow();
+    const label=document.createElement('th');
+    label.textContent=name;row.append(label);
+    for(const value of [fx,fy,hypot(fx,fy),fz])row.insertCell().textContent=fmt(value);
+  }
+}
+function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b,contacts]){
+  const wheels=!el('controls').hidden && mode.selectedIndex===0;
+  el('contacts').hidden=!wheels||!contacts;
+  normal.disabled=!wheels||camera.selectedIndex===2;
+  el('hint').textContent=!wheels?'':!contacts?'Нет данных контакта в этом кадре':
+    'Fx вдоль колеса · Fy влево · Fz вверх'+(camera.selectedIndex===2?' (только в таблице)':'');
+  if(wheels&&contacts)wheelTable(contacts);
   const {ctx,w,h}=surface('scene');
   const overview=camera.selectedIndex===1, top=camera.selectedIndex===2;
   const az=top?0:yaw, tilt=top?PI/2:pitch;
@@ -120,7 +160,11 @@ function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b]){
     });
   }
   const body=['#63dece','#188b88','#2da6a0'],dark=['#354861','#101726','#1c2a3c'];
-  for(const axle of [a,-b])for(const side of [-1,1]){
+  if(contacts){
+    for(const [wx,wy,angle] of Object.values(contacts)){
+      box(wx,wy,0,.104,.05,.092,angle,dark);
+    }
+  }else for(const axle of [a,-b])for(const side of [-1,1]){
     box(axle,side*.124,0,.104,.05,.092,axle>0?delta:0,dark);
   }
   box((a-b)/2,0,.048,a+b+.106,.193,.07,0,body);
@@ -130,11 +174,10 @@ function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b]){
     box(a+.029,side*.062,.119,.022,.046,.006,0,['#f5fffa','#aedfde','#aedfde']);
     box(-b-.03,side*.062,.119,.018,.046,.006,0,['#ff7369','#ec4542','#ec4542']);
   }
+  ctx.globalAlpha=wheels ? .67 : 1;
   for(const f of faces.sort((a,b)=>a.depth-b.depth))path(ctx,f.points,f.color,1,true);
-  const origin=project(local(0,0,.18));
-  function arrow(X,Y,index){
-    const factor=(overview?.52:.36)/peak;
-    const end=project(local(X*factor,Y*factor,.18));
+  ctx.globalAlpha=1;
+  function arrow(origin,end,index){
     const dx=end[0]-origin[0],dy=end[1]-origin[1],len=hypot(dx,dy);
     if(len<1)return;
     const head=min(12,len*.45);
@@ -144,9 +187,35 @@ function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b]){
     ctx.setLineDash([]);
     path(ctx,[wing(.48),end,wing(-.48)],colors[index],1,true);
   }
-  arrow(fx,0,0);arrow(0,fy,1);
-  if(fx&&fy)arrow(fx,fy,2);
-  ctx.fillStyle=colors[2];ctx.beginPath();ctx.arc(...origin,4,0,2*PI);ctx.fill();
+  function vectors(cx,cy,z,angle,X,Y,factor,Z=0){
+    const origin=project(local(cx,cy,z));
+    function tip(u,v){
+      return project(local(cx+factor*(u*cos(angle)-v*sin(angle)),
+                           cy+factor*(u*sin(angle)+v*cos(angle)),z));
+    }
+    if(Z)arrow(origin,project(local(cx,cy,z+Z*factor)),3);
+    arrow(origin,tip(X,0),0);arrow(origin,tip(0,Y),1);
+    if(X&&Y)arrow(origin,tip(X,Y),2);
+    ctx.fillStyle=colors[2];ctx.beginPath();ctx.arc(...origin,3,0,2*PI);ctx.fill();
+  }
+  if(!wheels){
+    vectors(0,0,.18,0,fx,fy,(overview?.52:.36)/peak);
+  }else if(contacts){
+    const showZ=normal.checked&&!normal.disabled;
+    const factor=.174/(showZ?max(normalPeak,wheelPeak):wheelPeak);
+    if(!overview){
+      for(const [name,[wx,wy]] of Object.entries(contacts)){
+        const [tx,ty]=project(local(wx+Math.sign(wx)*.056,wy+Math.sign(wy)*.085));
+        ctx.font='bold 12px system-ui';ctx.textAlign='center';
+        ctx.fillStyle='#0b111c';ctx.fillRect(tx-13,ty-10,26,20);
+        ctx.fillStyle=colors[2];ctx.fillText(name,tx,ty+4);
+        ctx.textAlign='left';
+      }
+    }
+    for(const [wx,wy,angle,X,Y,Z] of Object.values(contacts)){
+      vectors(wx,wy,0,angle,X,Y,factor,showZ?Z:0);
+    }
+  }
   ctx.fillStyle='#b8cedf';ctx.font='13px system-ui';
   ctx.fillText('Сетка '+fmt(grid,1)+' м',16,24);
 }
@@ -194,7 +263,7 @@ for(const [id,step] of [['prev',-1],['next',1]]){
   el(id).onclick=()=>{stop();seek.value=+seek.value+step;draw()};
 }
 el('chart').onclick=e=>{stop();go(duration*e.offsetX/e.target.clientWidth)};
-camera.onchange=draw;
+camera.onchange=mode.onchange=normal.onchange=draw;
 const canvas=el('scene');
 canvas.onpointerdown=e=>{
   canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch];
@@ -210,6 +279,15 @@ test.onchange=()=>{
   const run=runs[test.selectedIndex];
   frames=run.frames;duration=frames.at(-1)[0];
   peak=max(.01,...frames.map(f=>hypot(f[7],f[8])));
+  el('controls').hidden=!frames.some(row=>row[12]);
+  mode.selectedIndex=0;
+  wheelPeak=normalPeak=.01;
+  for(const row of frames){
+    for(const [,,,X,Y,Z] of Object.values(row[12]||{})){
+      wheelPeak=max(wheelPeak,hypot(X,Y));
+      normalPeak=max(normalPeak,Z);
+    }
+  }
   seek.max=frames.length-1;
   el('status').textContent=run.status.toUpperCase()+'  /  '+frames.length+' кадр.';
   go(duration*.8);preview=true;

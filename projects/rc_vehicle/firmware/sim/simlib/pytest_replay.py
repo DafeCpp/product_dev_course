@@ -5,19 +5,24 @@ from dataclasses import dataclass, field
 from functools import wraps
 from importlib.resources import files
 from pathlib import Path
+from typing import TypeAlias
 
 import pytest
 
-from .vehicle_model import StepOutput, VehicleModel
+from .vehicle_model import FourWheelOutput, StepOutput, VehicleModel
+
+# First 12 fields retain the chassis layout. Optional field 12 maps wheel
+# names to x, y, steering angle, wheel-local Fx, Fy and normal load.
+Frame: TypeAlias = list[float | dict[str, list[float]]]
 
 
 @dataclass
 class Track:
     elapsed: float = 0.0
-    frames: list[list[float]] = field(default_factory=list)
+    frames: list[Frame] = field(default_factory=list)
     stride: int = 1
     count: int = 0
-    last: list[float] = field(default_factory=list)
+    last: Frame = field(default_factory=list)
 
     def record(self, car: VehicleModel, dt: float, out: StepOutput) -> None:
         self.elapsed += dt
@@ -25,6 +30,11 @@ class Track:
         self.last = [self.elapsed, s.x, s.y, s.psi, out.delta_rad, s.v, s.vy,
                      p.mass * out.long_accel, p.mass * out.lat_accel,
                      out.slip_ratio, p.com_a, p.com_b]
+        if isinstance(out, FourWheelOutput) and out.contacts:
+            self.last.append({
+                c.patch.name: [c.patch.x, c.patch.y, c.patch.delta, c.fx, c.fy, c.normal]
+                for c in out.contacts
+            })
         if self.count % self.stride == 0:
             self.frames.append(self.last)
             if len(self.frames) >= 8000:
@@ -32,7 +42,7 @@ class Track:
                 self.stride *= 2
         self.count += 1
 
-    def export(self) -> list[list[float]]:
+    def export(self) -> list[Frame]:
         if self.frames[-1] is self.last:
             return self.frames
         return [*self.frames, self.last]
