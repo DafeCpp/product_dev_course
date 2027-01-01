@@ -712,6 +712,50 @@ TEST_F(ProcessorTest, EscTelemetryReachesTelemJson) {
   EXPECT_NE(json.find("\"erpm\":12000"), std::string::npos);
 }
 
+TEST_F(ProcessorTest, RotorDropoutPreservesDirectPwmAndFailsafe) {
+  SetDirectLaw();
+  auto cfg = stab_mgr_->GetConfig();
+  cfg.filter.ekf_enabled = true;
+  stab_mgr_->SetConfig(cfg);
+  ImuHandler imu(platform_, imu_calib_, madgwick_, 2);
+  imu.SetEnabled(true);
+  ctx_->imu_handler = &imu;
+  platform_.SetImuData(ImuData{.az = 1});
+  platform_.speed_profile = {1,
+                             true,
+                             SpeedMode::Fused,
+                             "hsp_flying_fish_1",
+                             "test",
+                             "fixture",
+                             1,
+                             6.52f,
+                             .0325f,
+                             1,
+                             true};
+  platform_.SetWifiCommand({.4f, .1f});
+  Step();
+  ekf_.Predict(5, 0, .1f);  // moving, independently of eRPM
+  for (uint32_t n = 1; n <= 10; n++) {
+    platform_.SetEscTelemetry(
+        EscTelemetry{.erpm = 1200, .rx_us = n * 20000, .sequence = n});
+    RunSteps(10);
+  }
+  EXPECT_NEAR(ekf_.GetVx(), .626, .05);
+  float gas = platform_.GetLastThrottle(),
+        steering = platform_.GetLastSteering();
+  ASSERT_GT(gas, 0);
+  platform_.SetEscTelemetry(std::nullopt);
+  RunSteps(100);
+  EXPECT_EQ(platform_.GetLastThrottle(), gas);
+  EXPECT_EQ(platform_.GetLastSteering(), steering);
+  EXPECT_FALSE(platform_.FailsafeIsActive());
+  platform_.ClearWifiCommand();
+  RunSteps(300);
+  EXPECT_TRUE(platform_.FailsafeIsActive());
+  EXPECT_EQ(platform_.GetLastThrottle(), 0);
+  EXPECT_EQ(platform_.GetLastSteering(), 0);
+}
+
 TEST_F(ProcessorTest, EscTelemetryReachesLogFrame) {
   ImuHandler imu_handler(platform_, imu_calib_, madgwick_, 2);
   imu_handler.SetEnabled(true);
@@ -737,6 +781,9 @@ TEST_F(ProcessorTest, EscTelemetryReachesLogFrame) {
 
   EscTelemetry esc{};
   esc.erpm = -12000.0f;
+  esc.sequence = 8;
+  esc.rx_us = 95000;
+  esc.rtt_us = 8100;
   esc.input_voltage_v = 11.1f;
   esc.motor_current_a = 3.5f;
   esc.input_current_a = -0.8f;
@@ -746,6 +793,9 @@ TEST_F(ProcessorTest, EscTelemetryReachesLogFrame) {
   platform_.SetEscTelemetry(esc);
   RunSteps(50);
   const TelemetryLogFrame with_esc = last_frame();
+  EXPECT_EQ(platform_.esc_reads, 100);
+  EXPECT_EQ(with_esc.drive.sequence, 8u);
+  EXPECT_EQ(with_esc.drive.rx_ms, 95u);
   EXPECT_EQ(with_esc.esc_valid, 1u);
   EXPECT_FLOAT_EQ(with_esc.esc_erpm, -12000.0f);
   EXPECT_FLOAT_EQ(with_esc.esc_v_in, 11.1f);
@@ -1814,6 +1864,9 @@ TEST_F(ProfilerTest, EmitsEstimatorStageBreakdown) {
 
   RunUntilDiagIntervalCrossed();
 
+  const auto budget = FindLastProfileLine("PROF(budget us)");
+  ASSERT_TRUE(budget.has_value());
+  EXPECT_NE(budget->find("misses=0/"), std::string::npos);
   const auto averages = FindLastProfileLine("PROF(est us/iter)");
   ASSERT_TRUE(averages.has_value());
   for (std::string_view stage :

@@ -333,3 +333,21 @@ describe('formatMotorConfig', () => {
         })).toBe('dshot, 1000/1500/2000 мкс');
     });
 });
+
+it('exports the v3 rotor decision and leaves missing v2 data blank', () => {
+    for (const size of [160, 224]) {
+        const bytes = new ArrayBuffer(8 + size);
+        const view = new DataView(bytes);
+        view.setUint32(0, 1, true);
+        view.setUint32(4, size, true);
+        if (size === 224) {
+            view.setUint32(8 + 160, 4294967295, true);
+            view.setFloat32(8 + 176, -1.5, true);
+            view.setUint8(8 + 222, 8);
+        }
+        const [names, values] = parseBinaryLog(bytes).csv.split('\n').map(s => s.split(','));
+        for (const [name, expected] of [['esc_seq', '4294967295'], ['v_drive', '-1.5'], ['speed_reason', '8']]) {
+            expect(values[names.indexOf(name)]).toBe(size === 224 ? expected : '');
+        }
+    }
+});

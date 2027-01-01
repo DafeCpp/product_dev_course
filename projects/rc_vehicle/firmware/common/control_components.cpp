@@ -27,6 +27,8 @@ const char* ZuptStatusToString(ZuptStatus status) {
       return "throttle_rejected";
     case ZuptStatus::AccelRejected:
       return "accel_rejected";
+    case ZuptStatus::Rolling:
+      return "rolling";
     case ZuptStatus::GyroRejected:
       return "gyro_rejected";
   }
@@ -473,7 +475,8 @@ std::string BuildTelemJson(const TelemetrySnapshot& snap) {
   // ~50 байт, отсюда 1408. LOS-378: "grip_lost" в "ekf" и
   // "grip_steer_limit_active" в "kids_mode" — ещё ~45 байт, отсюда 1472.
   std::string result;
-  result.reserve(1472);
+  result.reserve(
+      snap.esc_available || snap.drive.mode != SpeedMode::Off ? 2304 : 1472);
   firmware_common::JsonWriter w(result);
 
   w.BeginObject();
@@ -654,6 +657,30 @@ std::string BuildTelemJson(const TelemetrySnapshot& snap) {
     w.EndObject();
   }
 
+  if (snap.esc_available || snap.drive.mode != SpeedMode::Off ||
+      snap.drive.reason == SpeedReason::Profile) {
+    w.BeginObject("drive_speed");
+    w.Int("esc_seq", snap.drive.sequence);
+    w.Int("esc_rx_ms", snap.drive.rx_ms);
+    w.Int("esc_age_ms", snap.drive.age_ms);
+    w.Int("esc_rtt_us", snap.drive.rtt_us);
+    w.Fixed("v_drive", snap.drive.drive, 4);
+    w.Fixed("vx_pred", snap.drive.predicted, 4);
+    w.Fixed("vx_after", snap.drive.corrected, 4);
+    w.Fixed("vy_pred", snap.drive.vy, 4);
+    w.Fixed("v_motor", snap.drive.motor, 4);
+    w.Fixed("speed_R", snap.drive.variance, 4);
+    w.Fixed("speed_innovation", snap.drive.innovation, 4);
+    w.Fixed("speed_nis", snap.drive.nis, 4);
+    w.Int("speed_received", snap.drive.received);
+    w.Int("speed_accepted", snap.drive.accepted);
+    w.Int("speed_rejected", snap.drive.rejected);
+    w.Int("speed_mode", static_cast<uint8_t>(snap.drive.mode));
+    w.Int("speed_source", static_cast<uint8_t>(snap.drive.source));
+    w.Int("speed_reason", static_cast<uint8_t>(snap.drive.reason));
+    w.Int("speed_tick", static_cast<uint8_t>(snap.drive.tick));
+    w.EndObject();
+  }
   w.EndObject();  // root
   return result;
 }

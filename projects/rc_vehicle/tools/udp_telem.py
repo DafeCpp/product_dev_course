@@ -38,10 +38,10 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 MAGIC = b"\x52\x54"  # "RT"
-PACKET_VERSION = 2  # v2: кадр 160 байт с полями ESC (LOS-19)
+PACKET_VERSION = 3  # LOS-596
 HEADER_SIZE = 7  # 2 magic + 1 version + 4 seq
-FRAME_SIZE = 160  # sizeof(TelemetryLogFrame), static_assert в telemetry_log.hpp
-PACKET_SIZE = HEADER_SIZE + FRAME_SIZE  # 167 bytes
+FRAME_SIZE = 224  # sizeof(TelemetryLogFrame), static_assert в telemetry_log.hpp
+PACKET_SIZE = HEADER_SIZE + FRAME_SIZE  # 231 bytes
 
 CONTROL_PORT = 5556
 DEFAULT_DATA_PORT = 5555
@@ -92,6 +92,25 @@ FIELDS: list[tuple[str, int, str, int | None]] = [
     ("esc_t_fet", 152, "f32", None),
     ("esc_valid", 156, "u8", None),
     ("esc_fault", 157, "u8", None),
+    ("esc_seq", 160, "u32", None),
+    ("esc_rx_ms", 164, "u32", None),
+    ("esc_age_ms", 168, "u32", None),
+    ("esc_rtt_us", 172, "u32", None),
+    ("v_drive", 176, "f32", None),
+    ("vx_pred", 180, "f32", None),
+    ("vx_after", 184, "f32", None),
+    ("vy_pred", 188, "f32", None),
+    ("v_motor", 192, "f32", None),
+    ("speed_R", 196, "f32", None),
+    ("speed_innovation", 200, "f32", None),
+    ("speed_nis", 204, "f32", None),
+    ("speed_received", 208, "u32", None),
+    ("speed_accepted", 212, "u32", None),
+    ("speed_rejected", 216, "u32", None),
+    ("speed_mode", 220, "u8", None),
+    ("speed_source", 221, "u8", None),
+    ("speed_reason", 222, "u8", None),
+    ("speed_tick", 223, "u8", None),
 ]
 
 FIELD_NAMES = [name for name, _, _, _ in FIELDS]
@@ -107,6 +126,9 @@ def decode_frame(frame: bytes) -> tuple:
     """Decode one TelemetryLogFrame (FRAME_SIZE bytes) into FIELD_NAMES order."""
     values = []
     for _, off, typ, bit in FIELDS:
+        if off >= len(frame):
+            values.append(None)  # v2, no frame identity or EKF decision
+            continue
         v = struct.unpack_from(_TYPE_FMT[typ], frame, off)[0]
         if bit is not None:
             v = (v >> bit) & 1
@@ -116,12 +138,13 @@ def decode_frame(frame: bytes) -> tuple:
 
 def decode_packet(data: bytes) -> tuple[int, tuple] | None:
     """Decode a UDP telemetry packet. Returns (seq, field_values) or None."""
-    if len(data) < PACKET_SIZE:
+    if len(data) < HEADER_SIZE:
         return None
     if data[0:2] != MAGIC:
         return None
     version = data[2]
-    if version != PACKET_VERSION:
+    size = {2: 160, PACKET_VERSION: FRAME_SIZE}.get(version)
+    if size is None or len(data) != HEADER_SIZE + size:
         return None
     seq = struct.unpack_from("<I", data, 3)[0]
     return seq, decode_frame(data[HEADER_SIZE:PACKET_SIZE])

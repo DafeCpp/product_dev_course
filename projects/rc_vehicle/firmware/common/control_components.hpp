@@ -574,6 +574,7 @@ struct TelemetrySnapshot {
   bool ekf_grip_lost{false};
 
   // Телеметрия ESC (LOS-19): только у ESC с обратной связью (VESC по UART)
+  DriveSpeedLog drive{};
   bool esc_available{false};
   EscTelemetry esc{};
 

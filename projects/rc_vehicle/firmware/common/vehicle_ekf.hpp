@@ -12,6 +12,7 @@ enum class ZuptStatus : uint8_t {
   ThrottleRejected,
   AccelRejected,
   GyroRejected,
+  Rolling,
 };
 
 /**
@@ -202,7 +203,8 @@ class VehicleEkf {
    */
   void UpdateFromImu(float ax_g, float ay_g, float az_g, float gz_dps,
                      float dt_sec, float throttle_abs = 0.0f,
-                     float pitch_rad = 0.0f, float roll_rad = 0.0f) noexcept;
+                     float pitch_rad = 0.0f, float roll_rad = 0.0f,
+                     bool rolling = false) noexcept;
 
   /** Результат ZUPT gate на последнем обновлении IMU. */
   [[nodiscard]] ZuptStatus GetZuptStatus() const noexcept {
@@ -272,7 +274,8 @@ class VehicleEkf {
    */
   [[nodiscard]] bool IsDiverged() const noexcept { return diverged_; }
 
-  /** Последнее измерение скорости мотор-модели [м/с] (для телеметрии/тюнинга).
+  /** Последнее измерение скорости от выбранного источника [м/с] (для
+   * телеметрии/тюнинга).
    */
   [[nodiscard]] float GetLastSpeedMeas() const noexcept {
     return last_speed_meas_;

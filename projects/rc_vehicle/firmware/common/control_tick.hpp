@@ -25,6 +25,7 @@ struct ControlTickInput {
   uint32_t dt_ms{0};
   StabilizationConfig config{};
   SensorSnapshot sensors{};
+  std::optional<EscTelemetry> esc{};
 };
 
 /** Values produced and refined by the ordered stages of one control tick. */

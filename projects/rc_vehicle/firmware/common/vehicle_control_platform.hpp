@@ -5,6 +5,7 @@
 #include <optional>
 #include <string_view>
 
+#include "drive_speed.hpp"
 #include "esc_telemetry.hpp"
 #include "imu_calibration.hpp"
 #include "mag_calibration.hpp"
@@ -275,6 +276,8 @@ class VehicleControlPlatform {
   [[nodiscard]] virtual std::optional<RcInputStats> GetRcStats() {
     return std::nullopt;
   }
+
+  virtual DriveSpeedProfile GetDriveSpeedProfile() const noexcept { return {}; }
 
   /**
    * @brief Последняя телеметрия ESC (LOS-19)

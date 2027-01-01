@@ -273,7 +273,8 @@ void VehicleEkf::UpdateNonHolonomic(float r_nhc) noexcept {
 
 void VehicleEkf::UpdateFromImu(float ax_g, float ay_g, float az_g, float gz_dps,
                                float dt_sec, float throttle_abs,
-                               float pitch_rad, float roll_rad) noexcept {
+                               float pitch_rad, float roll_rad,
+                               bool rolling) noexcept {
   constexpr float kG = 9.80665f;
   constexpr float kDegToRad = kPi / 180.0f;
 
@@ -296,6 +297,10 @@ void VehicleEkf::UpdateFromImu(float ax_g, float ay_g, float az_g, float gz_dps,
     return;
   }
 
+  if (rolling) {
+    zupt_status_ = ZuptStatus::Rolling;
+    return;
+  }
   const float accel_mag = std::sqrt(ax_g * ax_g + ay_g * ay_g + az_g * az_g);
   constexpr float kZuptAccelThresh = 0.05f;
   if (std::abs(accel_mag - 1.0f) >= kZuptAccelThresh) {

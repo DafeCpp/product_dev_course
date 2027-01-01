@@ -180,9 +180,10 @@ VehicleStateEstimate VehicleStateEstimator::Update(
 #ifdef RC_PROFILE_LOOP
     profile_call(profile_.imu, [&] {
 #endif
-      ekf_.UpdateFromImu(vehicle_imu.ax, vehicle_imu.ay, vehicle_imu.az,
-                         sensors.filtered_gz, dt_sec, zupt_throttle_abs,
-                         pitch_rad, roll_rad);
+      ekf_.UpdateFromImu(
+          vehicle_imu.ax, vehicle_imu.ay, vehicle_imu.az, sensors.filtered_gz,
+          dt_sec, zupt_throttle_abs, pitch_rad, roll_rad,
+          !input.speed_calibration_active && drive_.Moving(input.drive));
 #ifdef RC_PROFILE_LOOP
     });
 #endif
@@ -202,15 +203,22 @@ VehicleStateEstimate VehicleStateEstimator::Update(
       motor_model_speed_ms_ =
           MotorLagStep(motor_model_speed_ms_, expected_speed, dt_sec);
       motor_model_ran = true;
+    }
+    if (!input.speed_calibration_active) {
 #ifdef RC_PROFILE_LOOP
       profile_call(profile_.speed, [&] {
 #endif
-        ekf_.UpdateSpeed(motor_model_speed_ms_, input.filter.speed_meas_noise);
+        const float ax = (vehicle_imu.ax + std::sin(pitch_rad)) * kG +
+                         ekf_.GetYawRate() * ekf_.GetVy();
+        drive_.Update(ekf_, input.drive, motor_model_speed_ms_,
+                      input.filter.speed_meas_noise, motor_model_active, ax,
+                      input.applied_steering, grip_.IsGripLost(), input.dt_ms);
 #ifdef RC_PROFILE_LOOP
       });
 #endif
     }
 
+    if (input.speed_calibration_active) drive_.Pause(input.drive);
     // Без сцепления машина как раз едет боком, и vy = 0 было бы ложью.
     if (input.filter.nhc_enabled && !grip_.IsGripLost() &&
         std::abs(ekf_.GetYawRate()) < kNhcMaxYawRateRps) {
@@ -232,6 +240,9 @@ VehicleStateEstimate VehicleStateEstimator::Update(
     prev_vx_ = vx_now;
   }
 
+  if (!ekf_active || !imu_tick_valid) {
+    drive_.Pause(input.drive, ekf_active && !input.speed_calibration_active);
+  }
   if (!ekf_active) {
     grip_.Reset();
     ekf_.SetLateralGripLost(false);
@@ -296,6 +307,7 @@ VehicleStateEstimate VehicleStateEstimator::Update(
 }
 
 void VehicleStateEstimator::OnReferenceFrameChanged() noexcept {
+  drive_.Reset();
   tilt_est_.Reset();
   prev_vx_ = ekf_.GetVx();
   a_lin_prev_g_ = 0.0f;
@@ -306,6 +318,7 @@ void VehicleStateEstimator::OnReferenceFrameChanged() noexcept {
 }
 
 void VehicleStateEstimator::OnEkfReset() noexcept {
+  drive_.Reset();
   motor_model_was_active_ = false;
   grip_.Reset();
   wheelspin_.Reset(wheel_speed_ms_);
@@ -313,6 +326,7 @@ void VehicleStateEstimator::OnEkfReset() noexcept {
 
 void VehicleStateEstimator::RefreshEkfFields(
     VehicleStateEstimate& estimate) const noexcept {
+  estimate.drive = drive_.Log();
   estimate.yaw_rad = ekf_.GetYawRad();
   estimate.vx_ms = ekf_.GetVx();
   estimate.vy_ms = ekf_.GetVy();

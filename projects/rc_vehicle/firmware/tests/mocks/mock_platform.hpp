@@ -347,7 +347,15 @@ class FakePlatform : public VehicleControlPlatform {
   /** Счётчики декодеров, которые вернёт GetRcStats() (LOS-216). */
   void SetRcStats(std::optional<RcInputStats> stats) { rc_stats_ = stats; }
 
-  std::optional<EscTelemetry> GetEscTelemetry() override { return esc_; }
+  int esc_reads{};
+  DriveSpeedProfile speed_profile{};
+  DriveSpeedProfile GetDriveSpeedProfile() const noexcept override {
+    return speed_profile;
+  }
+  std::optional<EscTelemetry> GetEscTelemetry() override {
+    ++esc_reads;
+    return esc_;
+  }
   /** Телеметрия ESC, которую вернёт GetEscTelemetry() (LOS-19). */
   void SetEscTelemetry(std::optional<EscTelemetry> esc) { esc_ = esc; }
 
