@@ -149,13 +149,19 @@ std::optional<EscTelemetry> ParseGetValues(
   t.temp_motor_c = r.F16(10.0f);
   t.motor_current_a = r.F32(100.0f);
   t.input_current_a = r.F32(100.0f);
-  r.Skip(4 + 4);  // avg_id, avg_iq
+  t.avg_id = r.F32(100);
+  t.avg_iq = r.F32(100);
   t.duty = r.F16(1000.0f);
   t.erpm = r.F32(1.0f);
   t.input_voltage_v = r.F16(10.0f);
-  r.Skip(4 * 4);  // amp_hours, amp_hours_charged, watt_hours, *_charged
+  for (auto& ticks : t.counters) ticks = r.I32();
   t.tachometer = r.I32();
-  r.Skip(4);  // tachometer_abs
+  t.tachometer_abs = r.I32();
+  // Plausibility envelope of the Mini FSESC. A fault is independent of U/I.
+  t.electrical_valid = t.input_voltage_v >= 1 && t.input_voltage_v <= 60 &&
+                       t.input_current_a >= -200 && t.input_current_a <= 200;
+  t.fet_valid = t.temp_fet_c >= -40 && t.temp_fet_c <= 200;
+  // 6.06 has no indication that a motor thermistor is actually fitted.
   t.fault_code = r.U8();
   return t;
 }

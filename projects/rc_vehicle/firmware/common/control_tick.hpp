@@ -26,6 +26,7 @@ struct ControlTickInput {
   StabilizationConfig config{};
   SensorSnapshot sensors{};
   std::optional<EscTelemetry> esc{};
+  EnergySnapshot energy{};
 };
 
 /** Values produced and refined by the ordered stages of one control tick. */

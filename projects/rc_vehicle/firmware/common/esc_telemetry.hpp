@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace rc_vehicle {
@@ -24,6 +25,11 @@ struct EscTelemetry {
   uint32_t age_ms{0};           ///< Возраст снимка на момент чтения [мс]
   uint64_t rx_us{};             // Complete CRC-valid reply, monotonic clock
   uint32_t sequence{}, session{}, rtt_us{};
+  float avg_id{}, avg_iq{};
+  // Signed wire ticks, in order Ah out/in, Wh out/in (1 tick = 1e-4).
+  std::array<int32_t, 4> counters{};
+  int32_t tachometer_abs{};
+  bool electrical_valid{}, fet_valid{}, motor_sensor{}, motor_temp_valid{};
 };
 
 }  // namespace rc_vehicle

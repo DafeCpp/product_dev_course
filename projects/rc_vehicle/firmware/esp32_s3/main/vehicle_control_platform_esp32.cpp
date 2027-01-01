@@ -444,8 +444,9 @@ DriveSpeedProfile VehicleControlPlatformEsp32::GetDriveSpeedProfile()
              : DriveSpeedProfile{};
 }
 
-std::optional<EscTelemetry> VehicleControlPlatformEsp32::GetEscTelemetry() {
-  return VescUartGetTelemetry();
+std::optional<EscTelemetry> VehicleControlPlatformEsp32::GetEscTelemetry(
+    EnergySnapshot& energy) {
+  return VescUartGetTelemetry(energy);
 }
 
 void VehicleControlPlatformEsp32::PublishRcLinkEvent(const RcLinkEvent& evt) {

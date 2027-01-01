@@ -1,7 +1,7 @@
 #pragma once
-
 #include <optional>
 
+#include "energy_meter.hpp"
 #include "esc_telemetry.hpp"
 
 /**
@@ -25,4 +25,7 @@ int VescUartInit(void);
  * не было или последний старше VESC_TELEM_STALE_MS. Безопасно вызывать из
  * control loop: только копия под короткой критической секцией.
  */
-std::optional<rc_vehicle::EscTelemetry> VescUartGetTelemetry(void);
+std::optional<rc_vehicle::EscTelemetry> VescUartGetTelemetry(
+    rc_vehicle::EnergySnapshot& energy);
+// Queued for the next poll. Missing profile means an unidentified battery.
+bool VescTripCommand(bool reset, uint32_t pack, std::optional<float> soc);

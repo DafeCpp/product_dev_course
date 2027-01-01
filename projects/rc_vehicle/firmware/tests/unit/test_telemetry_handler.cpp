@@ -577,3 +577,36 @@ TEST(BuildTelemJsonTest, EmptySnapshotOmitsOptionalBlocks) {
 
   cJSON_Delete(root);
 }
+
+TEST(BuildTelemJsonTest, EnergySnapshotOmitsUnknownChargeAndMissingPower) {
+  TelemetrySnapshot s{};
+  s.energy.active = true;
+  s.esc_available = true;
+  s.energy.log.flags = Electrical;
+  s.energy.log.ticks[0] = INT32_MAX;
+  s.energy.log.watts = -24;
+  s.energy.log.out_ah = .005f;
+  auto json = BuildTelemJson(s);
+  auto* root = cJSON_Parse(json.c_str());
+  ASSERT_NE(root, nullptr);
+  auto* e = cJSON_GetObjectItem(root, "energy");
+  ASSERT_NE(e, nullptr);
+  EXPECT_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(e, "watts")), -24);
+  EXPECT_FALSE(cJSON_HasObjectItem(e, "soc"));
+  auto* flow = cJSON_GetObjectItem(e, "out_ah");
+  EXPECT_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(flow, "ticks")),
+            INT32_MAX);
+  EXPECT_FALSE(cJSON_HasObjectItem(flow, "relative"));
+  cJSON_Delete(root);
+  s.esc_available = false;
+  s.energy.log.flags = SocKnown;
+  s.energy.log.soc = .75f;
+  json = BuildTelemJson(s);
+  root = cJSON_Parse(json.c_str());
+  ASSERT_NE(root, nullptr);
+  e = cJSON_GetObjectItem(root, "energy");
+  ASSERT_NE(e, nullptr);
+  EXPECT_FALSE(cJSON_HasObjectItem(e, "watts"));
+  EXPECT_DOUBLE_EQ(cJSON_GetNumberValue(cJSON_GetObjectItem(e, "soc")), .75);
+  cJSON_Delete(root);
+}

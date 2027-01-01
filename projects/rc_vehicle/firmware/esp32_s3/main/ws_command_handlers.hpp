@@ -60,6 +60,7 @@ void HandleGetMagCalibStatus(IVehicleControl& vc, cJSON* json,
 void HandleResetHeadingRef(IVehicleControl& vc, cJSON* json, httpd_req_t* req);
 /// LOS-19: профиль мотора/ESC в NVS; применяется после перезагрузки.
 void HandleGetMotorConfig(IVehicleControl& vc, cJSON* json, httpd_req_t* req);
+void HandleEnergy(IVehicleControl&, cJSON*, httpd_req_t*);
 void HandleSetMotorConfig(IVehicleControl& vc, cJSON* json, httpd_req_t* req);
 
 }  // namespace rc_vehicle

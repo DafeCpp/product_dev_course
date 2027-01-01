@@ -790,11 +790,15 @@ TEST_F(ProcessorTest, EscTelemetryReachesLogFrame) {
   esc.duty = 0.25f;
   esc.temp_fet_c = 41.5f;
   esc.fault_code = 2;
+  platform_.energy.log.rx_lo = esc.rx_us;
+  platform_.energy.log.watts = esc.input_voltage_v * esc.input_current_a;
   platform_.SetEscTelemetry(esc);
   RunSteps(50);
   const TelemetryLogFrame with_esc = last_frame();
   EXPECT_EQ(platform_.esc_reads, 100);
   EXPECT_EQ(with_esc.drive.sequence, 8u);
+  EXPECT_EQ(with_esc.energy.rx_lo, 95000u);
+  EXPECT_NEAR(with_esc.energy.watts, -8.88f, 1e-5);
   EXPECT_EQ(with_esc.drive.rx_ms, 95u);
   EXPECT_EQ(with_esc.esc_valid, 1u);
   EXPECT_FLOAT_EQ(with_esc.esc_erpm, -12000.0f);

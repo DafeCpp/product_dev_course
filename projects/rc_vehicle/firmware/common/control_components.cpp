@@ -475,8 +475,10 @@ std::string BuildTelemJson(const TelemetrySnapshot& snap) {
   // ~50 байт, отсюда 1408. LOS-378: "grip_lost" в "ekf" и
   // "grip_steer_limit_active" в "kids_mode" — ещё ~45 байт, отсюда 1472.
   std::string result;
-  result.reserve(
-      snap.esc_available || snap.drive.mode != SpeedMode::Off ? 2304 : 1472);
+  result.reserve(snap.esc_available || snap.drive.mode != SpeedMode::Off ||
+                         snap.energy.active
+                     ? 4096
+                     : 1472);
   firmware_common::JsonWriter w(result);
 
   w.BeginObject();
@@ -651,6 +653,14 @@ std::string BuildTelemJson(const TelemetrySnapshot& snap) {
     w.Fixed("duty", snap.esc.duty, 3);
     w.Fixed("t_fet", snap.esc.temp_fet_c, 1);
     w.Fixed("t_motor", snap.esc.temp_motor_c, 1);
+    w.Fixed("avg_id", snap.esc.avg_id, 2);
+    w.Fixed("avg_iq", snap.esc.avg_iq, 2);
+    w.Int("tacho_abs", snap.esc.tachometer_abs);
+    w.Bool("electrical_valid", snap.esc.electrical_valid);
+    w.Bool("fet_valid", snap.esc.fet_valid);
+    w.Bool("motor_sensor", snap.esc.motor_sensor);
+    w.Bool("motor_temp_valid",
+           snap.esc.motor_sensor && snap.esc.motor_temp_valid);
     w.Int("tacho", snap.esc.tachometer);
     w.Int("fault", snap.esc.fault_code);
     w.Int("age_ms", snap.esc.age_ms);
@@ -679,6 +689,56 @@ std::string BuildTelemJson(const TelemetrySnapshot& snap) {
     w.Int("speed_source", static_cast<uint8_t>(snap.drive.source));
     w.Int("speed_reason", static_cast<uint8_t>(snap.drive.reason));
     w.Int("speed_tick", static_cast<uint8_t>(snap.drive.tick));
+    w.EndObject();
+  }
+  if (snap.energy.active) {
+    const auto& e = snap.energy;
+    const auto& l = e.log;
+    w.BeginObject("energy");
+    w.Int("version", l.version);
+    w.Int("pack", l.pack);
+    w.Int("revision", l.revision);
+    w.Int("origin", l.origin);
+    w.Int("soc_source", l.soc_source);
+    w.Bool("calibrated", l.calibrated);
+    w.Int("trip", l.trip);
+    w.Int("segment", l.segment);
+    w.Int("session", l.session);
+    w.Int("quality", l.quality);
+    w.Int("reason", l.reason);
+    w.Int("flags", l.flags);
+    w.Int("age_ms", e.age_ms);
+    if ((l.flags & Electrical) && snap.esc_available)
+      w.Fixed("watts", l.watts, 2);
+    if (l.flags & SocKnown) {
+      w.Fixed("soc", l.soc, 5);
+      w.Fixed("remaining_ah", l.remaining_ah, 6);
+      w.Fixed("reserve_wh", l.reserve_wh, 4);
+      if (l.flags & Electrical) w.Fixed("sag_v", l.sag_v, 3);
+      if (e.minutes > 0) w.Fixed("minutes", e.minutes, 1);
+    }
+    w.Fixed("covered_s", l.covered_s, 3);
+    w.Fixed("missing_s", l.missing_s, 3);
+    w.Fixed("min_v", e.min_v, 2);
+    w.Int("min_ms", e.min_ms);
+    w.Fixed("peak_w", e.peak_w, 2);
+    w.Fixed("return_w", e.return_w, 2);
+    if (l.covered_s > 0) w.Fixed("mean_w", e.mean_w, 2);
+    w.Fixed("net_ah", l.out_ah - l.in_ah, 6);
+    w.Fixed("net_wh", l.out_wh - l.in_wh, 6);
+    if (l.out_wh >= .01f) w.Fixed("returned_fraction", l.in_wh / l.out_wh, 4);
+    constexpr const char* names[] = {"out_ah", "in_ah", "out_wh", "in_wh"};
+    const float values[] = {l.out_ah, l.in_ah, l.out_wh, l.in_wh};
+    for (unsigned i = 0; i < 4; i++) {
+      w.BeginObject(names[i]);
+      w.Fixed("integral", values[i], 6);
+      w.Int("ticks", l.ticks[i]);
+      w.Fixed("esc_delta", l.esc_delta[i], 4);
+      const float diff = std::abs(values[i] - l.esc_delta[i]);
+      w.Fixed("abs", diff, 6);
+      if (values[i] >= .01f) w.Fixed("relative", diff / values[i], 5);
+      w.EndObject();
+    }
     w.EndObject();
   }
   w.EndObject();  // root
