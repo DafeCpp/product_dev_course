@@ -1,6 +1,7 @@
 """Opt-in pytest recorder for VehicleModel runs. No firmware changes required."""
 
 import json
+import math
 from dataclasses import dataclass, field
 from functools import wraps
 from importlib.resources import files
@@ -9,17 +10,37 @@ from typing import TypeAlias
 
 import pytest
 
+from .four_wheel import Contact
 from .vehicle_model import FourWheelOutput, StepOutput, VehicleModel
+
+# Contact fields after the six force/geometry values are angular speed,
+# signed slip, accumulated phase, radius, remaining grip (N) and fraction.
+WheelSample: TypeAlias = list[float | None]
+
+
+def grip_margin(c: Contact) -> tuple[float | None, float | None]:
+    """Radial headroom in the friction circle after both force components."""
+    if c.normal <= 0 or c.mu == 0:
+        return 0., 0.
+    limit = c.mu * c.normal
+    if not math.isfinite(limit):
+        return None, None
+    if limit == 0:
+        return 0., 0.
+    margin = max(0., limit - math.hypot(c.fx, c.fy))
+    return margin, margin / limit
+
 
 # First 12 fields retain the chassis layout. Optional field 12 maps wheel
 # names to x, y, steering angle, wheel-local Fx, Fy and normal load.
-Frame: TypeAlias = list[float | dict[str, list[float]]]
+Frame: TypeAlias = list[float | dict[str, WheelSample]]
 
 
 @dataclass
 class Track:
     elapsed: float = 0.0
     frames: list[Frame] = field(default_factory=list)
+    phases: dict[str, float] = field(default_factory=dict)
     stride: int = 1
     count: int = 0
     last: Frame = field(default_factory=list)
@@ -31,10 +52,17 @@ class Track:
                      p.mass * out.long_accel, p.mass * out.lat_accel,
                      out.slip_ratio, p.com_a, p.com_b]
         if isinstance(out, FourWheelOutput) and out.contacts:
-            self.last.append({
-                c.patch.name: [c.patch.x, c.patch.y, c.patch.delta, c.fx, c.fy, c.normal]
-                for c in out.contacts
-            })
+            wheels: dict[str, WheelSample] = {}
+            for c in out.contacts:
+                name = c.patch.name
+                # Integrate every solver output before any frame decimation.
+                phase = (self.phases.get(name, 0.) + dt * c.omega) % math.tau
+                self.phases[name] = phase
+                wheels[name] = [
+                    c.patch.x, c.patch.y, c.patch.delta, c.fx, c.fy, c.normal,
+                    c.omega, c.kappa, phase, p.wheel_radius_m, *grip_margin(c),
+                ]
+            self.last.append(wheels)
         if self.count % self.stride == 0:
             self.frames.append(self.last)
             if len(self.frames) >= 8000:
