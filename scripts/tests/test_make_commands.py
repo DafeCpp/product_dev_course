@@ -112,9 +112,53 @@ class MakeCommandsTest(unittest.TestCase):
             stream.write("\ncustom-help-example: ## A newly documented target\n")
         result = self.run_make("help")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for text in ["dev-%", "test-backend", "A newly documented target"]:
+        for text in ["dev-%", "test-backend", "rc-sim-visualize", "A newly documented target"]:
             self.assertIn(text, result.stdout)
         self.assertEqual(self.calls(), [])
+
+    def test_rc_visualize_opens_only_fresh_successful_reports(self):
+        sim = self.root / "projects/rc_vehicle/firmware/sim"
+        sim.mkdir(parents=True)
+        shutil.copy(ROOT / sim.relative_to(self.root) / "visualize.py", sim)
+        (sim / "pyproject.toml").touch()
+        (sim / "pytest.py").write_text("""
+import os
+from pathlib import Path
+
+def main(args):
+    assert Path.cwd() == Path(__file__).parent
+    assert "simlib.pytest_replay" in args and "reports/force_trail_demo.py" in args
+    output = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--force-replay="))
+    if not os.getenv("NO_REPORT"):
+        Path(output).write_text("new report")
+    return int(os.getenv("TEST_STATUS", "0"))
+""")
+        (sim / "webbrowser.py").write_text("""
+from pathlib import Path
+
+def open_new_tab(url):
+    Path("opened").write_text(url)
+    return False
+""")
+        env = {"RC_SIM_PYTHON": str(self.bin / "python custom")}
+        report = self.root / "build/rc-sim/replay.html"
+        opened = sim / "opened"
+        result = self.run_make("rc-sim-visualize", **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(report.read_text(), "new report")
+        self.assertEqual(opened.read_text(), report.resolve().as_uri())
+        self.assertIn(str(report.resolve()), result.stdout)
+        opened.unlink()
+        result = self.run_make("rc-sim-visualize", "RC_SIM_OPEN=0", **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(opened.exists())
+        self.assertEqual(sum(c["args"][:2] == ["-m", "pip"] for c in self.calls()), 1)
+        for option in ({"TEST_STATUS": "1"}, {"NO_REPORT": "1"}):
+            report.write_text("previous")
+            result = self.run_make("rc-sim-visualize", **env, **option)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(opened.exists())
+            self.assertEqual(report.read_text(), "previous")
 
     def test_explicit_python_path_with_spaces_reaches_every_project(self):
         result = self.run_make("backend-install", PYTHON=str(self.bin / "python custom"))
