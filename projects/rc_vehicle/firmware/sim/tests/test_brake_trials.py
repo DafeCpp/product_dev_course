@@ -18,6 +18,8 @@ def record(folder, fault=""):
     speed = cfg["target_mps"]
     brake = cfg["mode"] == "brake"
     duration = .5 if brake else 1.
+    if fault == "sharp":
+        duration = .05
     with (folder / "telemetry.csv").open("w") as log, (folder / "track.csv").open("w") as track:
         log.write(",".join(FIELDS)+"\n")
         track.write("video_ms,x_m\n")
@@ -32,6 +34,8 @@ def record(folder, fault=""):
             if fault == "failsafe" and ms == 2100:
                 row["failsafe_active"] = 1
             log.write(",".join(map(str, row.values()))+"\n")
+            if fault == "early":
+                t += .09
             u = min(t, duration)
             x = speed*(u-max(u, 0)**2/(2*duration))
             if t < -1:
@@ -68,7 +72,8 @@ def test_full_session(tmp_path):
 
 
 @pytest.mark.parametrize("fault,reason", [("neutral", "торможения"), ("gap", "разрыв"),
-                                          ("reverse", "Реверс"), ("failsafe", "failsafe")])
+                                          ("reverse", "Реверс"), ("failsafe", "failsafe"),
+                                          ("early", "до команды")])
 def test_bad_record(tmp_path, fault, reason):
     root = tmp_path / "session"
     prepare(root, 1, 2)
@@ -103,3 +108,13 @@ def test_bad_annotation(tmp_path, changes):
     path.write_text(json.dumps(json.loads(path.read_text()) | changes))
     with pytest.raises(ValueError):
         measure(folder)
+
+
+def test_sharp_braking_at_command_is_valid(tmp_path):
+    root = tmp_path / "session"
+    prepare(root, 1, 2)
+    folder = root / "low-brake-1"
+    record(folder, "sharp")
+    result, _, _ = measure(folder)
+    assert result["initial_mps"] == pytest.approx(1)
+    assert result["distance_m"] == pytest.approx(.025, abs=.001)

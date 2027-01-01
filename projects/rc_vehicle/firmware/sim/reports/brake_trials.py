@@ -107,7 +107,11 @@ def measure(folder):
     initial = float(np.median(before))
     if abs(initial-target) > .1*target or np.ptp(before) > .15*target:
         raise ValueError("Нестабильная начальная скорость или промах относительно цели")
-    if np.min(speed[zero-4:zero+1]) < initial - max(threshold, .1*initial):
+    # Симметричная производная в момент команды уже видит торможение.
+    # Оцениваем наклон только по исходным кадрам до команды включительно.
+    approach = (video >= command-60) & (video <= command)
+    slope, _ = np.polyfit((video[approach]-command)/1000, track["x_m"][approach], 1)
+    if slope < initial - max(threshold, .1*initial):
         raise ValueError("Замедление началось до команды")
     if np.min(speed[zero:]) < -threshold:
         raise ValueError("Реверс в зоне измерения")
