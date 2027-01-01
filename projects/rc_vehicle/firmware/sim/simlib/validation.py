@@ -336,7 +336,8 @@ def _cost(pred: dict, rec: dict, channels) -> float:
 
 def _check_fit_fields(free_fields: list[str]) -> None:
     if set(free_fields).intersection({"four_wheel", "ackermann", "front_track_m",
-                                     "rear_track_m", "wheel_inertia_kg_m2"}):
+                                     "rear_track_m", "wheel_inertia_kg_m2",
+                                     "lateral_load_transfer", "lateral_moment_front_share"}):
         raise ValueError("LOS-590: four-wheel parameters require independent measurements")
 
 
