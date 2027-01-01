@@ -234,6 +234,34 @@ TEST(Protection, MotorSensorAndSoc) {
   s.tick();
   EXPECT_TRUE(s.g.Result().first & MotorHot);
 }
+TEST(Protection, ReversedMotorUsesVehicleDirection) {
+  auto p = Fixture();
+  p.motor.reversed = true;
+  for (float sign : {-1.f, 1.f}) {
+    Stand correct(p);
+    correct.arm();
+    correct.f.erpm = -500 * sign;
+    correct.tick(.6f * sign);
+    EXPECT_FALSE(correct.g.Blocked());
+    Stand wrong(p);
+    wrong.arm();
+    wrong.f.erpm = 500 * sign;
+    wrong.tick(.6f * sign);
+    EXPECT_TRUE(wrong.g.Result().first & WrongWay);
+    Stand held(p);
+    held.arm();
+    held.f.erpm = 270 * sign;
+    held.run(3, .6f * sign);
+    EXPECT_FALSE(held.g.Blocked());
+    held.tick(.6f * sign, {}, 10, false);
+    EXPECT_TRUE(held.g.Result().first & WrongWay);
+    Stand speed(p);
+    speed.arm();
+    speed.f.erpm = sign > 0 ? -26000 : 13000;
+    speed.tick();
+    EXPECT_TRUE(speed.g.Result().first & (sign > 0 ? ForwardRpm : ReverseRpm));
+  }
+}
 TEST(Protection, StartAndOverspeed) {
   Stand s;
   s.arm();

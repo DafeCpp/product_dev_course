@@ -12,6 +12,10 @@ constexpr uint32_t kBenchRevision = 59901;
 constexpr float kOppositeErpm = 250;
 constexpr float kImmediateErpm = 400;
 constexpr uint32_t kOppositeMs = 50;
+// Compare raw VESC eRPM in the same frame as the pre-PWM throttle.
+float DriveErpm(const MotorConfig& motor, float raw) noexcept {
+  return motor.reversed ? -raw : raw;
+}
 bool Positive(float v) noexcept { return std::isfinite(v) && v > 0; }
 }  // namespace
 Profile Bench(MotorConfig motor) noexcept {
@@ -138,7 +142,7 @@ uint32_t Guard::Observe(const Input& in, uint32_t& inhibit) noexcept {
   if (restart ||
       in.energy.reason == static_cast<uint8_t>(EnergyReason::Restart))
     inhibit |= Restart;
-  held_ = gap ? Missed : 0u;
+  held_ = gap ? static_cast<uint32_t>(Missed) : 0;
   const float seconds = seen_ ? static_cast<float>(f->rx_us - rx_) * 1e-6f : 0;
   seen_ = true;
   session_ = f->session;
@@ -167,7 +171,7 @@ uint32_t Guard::Observe(const Input& in, uint32_t& inhibit) noexcept {
   previous_hot_ = temp_ok;
   last_temp_ = f->temp_fet_c;
   if (f->electrical_valid && -f->input_current_a > p_.charge_a) trip |= Charge;
-  const float rpm = f->erpm;
+  const float rpm = DriveErpm(p_.motor, f->erpm);
   const float amps = std::abs(f->motor_current_a);
   const std::array<float, 9> values{f->temp_fet_c,
                                     f->temp_motor_c,
@@ -277,7 +281,7 @@ void Guard::Step(const Input& in) noexcept {
   inhibit |= held_ & Invalid;
   warn |= held_ & ~Invalid;
   if (reversing_ && o.age < p_.suspect_ms && std::abs(in.applied) > .1f && f &&
-      f->rx_us == rx_ && f->erpm * in.applied < 0 &&
+      f->rx_us == rx_ && DriveErpm(p_.motor, f->erpm) * in.applied < 0 &&
       now - reverse_start_ >= p_.reverse_ms)
     trip |= WrongWay;
   if (inhibit || trip || warn) good_ = 0;
@@ -326,7 +330,7 @@ void Guard::Step(const Input& in) noexcept {
     recovery_start_ = now;
     recovering_ = true;
   } else if (now - recovery_start_ >= p_.recovery_ms)
-    cap_ = std::min(target, cap_ + .001f * std::min(dt, 20u));
+    cap_ = std::min(target, cap_ + .001f * std::min<uint32_t>(dt, 20));
   const State before = o.state;
   o.state = latched_   ? State::Latched
             : inhibit  ? State::Inhibited
