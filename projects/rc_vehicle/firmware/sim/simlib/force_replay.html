@@ -54,6 +54,15 @@ th:first-child{text-align:left}
 #grip-key{margin-bottom:10px;font-size:13px;color:#afc0d3}
 #grip-key span{white-space:nowrap}
 .wheel .usage{margin:0 0 6px}
+#history{margin:20px 0}
+#history h2{font-size:17px;margin:0 auto 0 0}
+#history .row{margin-bottom:8px}
+#history svg{display:block;width:100%;height:326px;background:#111c2c;border-radius:10px;cursor:crosshair;touch-action:pan-y}
+#history text{font:12px system-ui;fill:#afc0d3}
+#history .wheel-name{font-weight:bold;fill:#eef6ff;font-size:14px}
+#history .saturated{stroke:#ff737f;stroke-width:6}
+#history .sliding{stroke:#ffbf56;stroke-width:5}
+#history .curve{stroke:#6be3d3;stroke-width:1.9;fill:none;stroke-linejoin:round;stroke-linecap:round}
 </style>
 <main>
 <header><h1><b>RC</b> / Повтор тестов</h1><small id="status"></small></header>
@@ -81,6 +90,21 @@ th:first-child{text-align:left}
 <tbody></tbody>
 </table>
 </div>
+<div id="history" hidden>
+  <div class="row"><h2>Использование сцепления</h2><output id="historyTime"></output>
+    <label>Порог |κ| <select id="threshold">
+      <option value=".01">1 %</option><option value=".05" selected>5 %</option>
+      <option value=".1">10 %</option><option value=".2">20 %</option>
+    </select></label>
+  </div>
+  <div class="row">
+    <small style="color:#6be3d3">━ Использовано</small>
+    <small style="color:#ff737f">▬ Насыщение · 100 %</small>
+    <small style="color:#ffbf56">▬ Пробуксовка / юз</small>
+    <small>Разрыв — доля не определена</small>
+  </div>
+  <svg id="timeline" role="img" aria-label="Использование сцепления четырёх колёс во времени"></svg>
+</div>
 <small>Кузов · силы в осях машины</small>
 <section>
 <span style="color:#ffb454"><small>Fx · продольная</small><strong></strong></span>
@@ -95,7 +119,7 @@ th:first-child{text-align:left}
 <div class="row"><button id="play">Пуск</button><button id="prev" aria-label="Назад на кадр">−1</button><button id="next" aria-label="Вперёд на кадр">+1</button>
 <output id="clock"></output>
 <select id="rate" aria-label="Скорость повтора"><option value=".025">0,025×</option><option value=".1">0,1×</option><option value=".5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
-<footer>Перетащите сцену для поворота камеры. В режиме кузова стрелки показывают силы без тяжести в центре масс. График всегда относится к кузову. Белый пунктир — сумма Fx и Fy. Масштаб стрелок общий для заезда. Геометрия кузова условная. Метка на диске вращается по часовой стрелке при положительных оборотах. Шкала κ от −200 до +200 %. Запас — остаток до предела μFz после Fx и Fy. Для быстрых колёс используйте замедление.</footer>
+<footer>Перетащите сцену для поворота камеры. В режиме кузова стрелки показывают силы без тяжести в центре масс. Нижний график сил относится к кузову. Белый пунктир — сумма Fx и Fy. Масштаб стрелок общий для заезда. Геометрия кузова условная. Метка на диске вращается по часовой стрелке при положительных оборотах. Шкала κ от −200 до +200 %. Запас — остаток до предела μFz после Fx и Fy. Для быстрых колёс используйте замедление.</footer>
 </main>
 <script>
 const runs=/*RUNS*/;
@@ -139,6 +163,9 @@ for(const entry of [...gripScale,unknownGrip]){
 }
 function utilization(fx,fy,limit){
   return limit>0?hypot(fx,fy)/limit:null;
+}
+function saturated(ratio){
+  return ratio!==null && ratio>=1-1e-9;
 }
 function gripColor(ratio){
   if(ratio===null)return unknownGrip.color;
@@ -211,7 +238,7 @@ function frictionCircle(card,name){
     const x=fx/circlePeak*62,y=-fy/circlePeak*62;
     const length=hypot(x,y);
     noGrip.style.display=limit===0?'inline':'none';
-    const color=limit===0?'#ff837b':limit!==null && hypot(fx,fy)>=limit*(1-1e-9)
+    const color=limit===0?'#ff837b':saturated(ratio)
       ?'#ffb454':'#6be3d3';
     ring.setAttribute('r',limit===null?0:limit/circlePeak*62);
     ring.setAttribute('stroke',color);
@@ -414,9 +441,101 @@ function scene([time,x,y,psi,delta,v,vy,fx,fy,slip,a,b,contacts]){
   ctx.fillStyle='#b8cedf';ctx.font='13px system-ui';
   ctx.fillText('Сетка '+fmt(grid,1)+' м',16,24);
 }
+const timeline=el('timeline'),threshold=el('threshold');
+const historyLeft=70,historyRight=42;
+let timeCursor,historyLabels;
+function wheelSample(row,name){
+  const wheel=row[12]?.[name];
+  const ratio=wheel?utilization(wheel[3],wheel[4],wheel[12]):null;
+  return {ratio,full:saturated(ratio),slip:!!wheel && Math.abs(wheel[7])>=+threshold.value};
+}
+function timeX(t,width=timeline.clientWidth){
+  return historyLeft+(width-historyLeft-historyRight)*t/(duration||1);
+}
+function buildHistory(){
+  if(el('history').hidden)return;
+  timeline.replaceChildren();
+  historyLabels={};
+  function element(tag,attrs,label){
+    const node=document.createElementNS(timeline.namespaceURI,tag);
+    for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);
+    if(label!==undefined)node.textContent=label;
+    timeline.append(node);
+    return node;
+  }
+  const width=timeline.clientWidth,plotEnd=width-historyRight;
+  const ticks=duration>0?max(2,Math.floor(timeline.clientWidth/105)):0;
+  for(let i=0;i<=ticks;i++){
+    const t=duration*i/(ticks||1),x=timeX(t);
+    element('path',{d:`M${x} 12V297`,stroke:'#263950'});
+    element('text',{x,y:317,'text-anchor':i===ticks?'end':'middle'},
+            fmt(t,duration<1?3:duration<10?2:1)+' с');
+  }
+  Object.keys(cards).forEach((name,lane)=>{
+    const y=20+lane*74;
+    element('text',{x:10,y:y+14,class:'wheel-name'},name);
+    historyLabels[name]=element('text',{x:10,y:y+34});
+    for(const offset of [0,42]){
+      element('path',{d:`M${historyLeft} ${y+offset}H${plotEnd}`,stroke:'#354960'});
+      element('text',{x:plotEnd+5,y:y+offset+4},offset?'0%':'100%');
+    }
+    const samples=frames.map(row=>wheelSample(row,name));
+    let curve='',connected=false;
+    samples.forEach(({ratio},i)=>{
+      if(ratio===null){connected=false;return}
+      const x=timeX(frames[i][0],width),v=y+42*(1-min(1,ratio));
+      curve+=(connected?'L':'M')+x.toFixed(2)+' '+v.toFixed(2);
+      if(!connected)curve+='h0';
+      connected=true;
+    });
+    element('path',{class:'curve',d:curve});
+    // Highlight the interval closest to each saved sample, even for irregular dt.
+    function intervals(key,offset,style){
+      let d='';
+      for(let i=0;i<samples.length;i++){
+        if(!samples[i][key])continue;
+        const start=i?(frames[i-1][0]+frames[i][0])/2:0;
+        while(samples[i+1]?.[key])i++;
+        const end=i+1<frames.length?(frames[i][0]+frames[i+1][0])/2:duration;
+        d+=`M${timeX(start,width)} ${y+offset}H${max(timeX(start,width)+1,timeX(end,width))}`;
+      }
+      element('path',{class:style,d,'data-wheel':name});
+    }
+    intervals('full',-6,'saturated');
+    intervals('slip',49,'sliding');
+  });
+  timeCursor=element('path',{d:'M0 9V297',stroke:'#fff','stroke-width':1.4});
+  moveHistory(frames[+seek.value]);
+}
+function moveHistory(row){
+  if(el('history').hidden)return;
+  el('historyTime').value=fmt(row[0],3)+' с';
+  timeCursor.setAttribute('transform',`translate(${timeX(row[0])},0)`);
+  for(const [name,label] of Object.entries(historyLabels)){
+    const {ratio,full,slip}=wheelSample(row,name);
+    label.textContent=ratio===null?'—':fmt(100*ratio,1)+' %';
+    label.style.fill=gripColor(ratio);
+    label.setAttribute('aria-label',[name,label.textContent,full?'насыщение':'',slip?'скольжение':''].join(' '));
+  }
+}
+function inspectTime(event){
+  const width=timeline.clientWidth-historyLeft-historyRight;
+  const x=event.clientX-timeline.getBoundingClientRect().left-historyLeft;
+  const t=duration*max(0,min(1,x/width));
+  stop();
+  const i=frameAt(t);
+  seek.value=i+1<frames.length && t-frames[i][0]>frames[i+1][0]-t?i+1:i;
+  draw();
+}
+timeline.onpointerdown=e=>{timeline.setPointerCapture(e.pointerId);inspectTime(e)};
+timeline.onpointermove=e=>{if(timeline.hasPointerCapture(e.pointerId))inspectTime(e)};
+threshold.onchange=buildHistory;
+new ResizeObserver(()=>{if(frames)buildHistory()}).observe(timeline);
+
 function draw(){
   const i=+seek.value,f=frames[i];
   scene(f);
+  moveHistory(f);
   const data=[fmt(f[7])+' Н',fmt(f[8])+' Н',fmt(hypot(f[7],f[8]))+' Н',
     fmt(hypot(f[5],f[6]))+' м/с',fmt(f[9]*100,1)+' %',fmt(f[4]*180/PI,1)+'°'];
   document.querySelectorAll('strong').forEach((node,j)=>node.textContent=data[j]);
@@ -430,13 +549,16 @@ function draw(){
   path(ctx,[[px(f[0]),0],[px(f[0]),h]],colors[2],2);
 }
 function stop(){preview=false;cancelAnimationFrame(animation);playing=false;play.textContent='Пуск'}
-function go(t){
+function frameAt(t){
   let lo=0,hi=frames.length-1;
   while(lo<hi){
     const mid=Math.ceil((lo+hi)/2);
     if(frames[mid][0]<=t)lo=mid;else hi=mid-1;
   }
-  seek.value=lo;draw();
+  return lo;
+}
+function go(t){
+  seek.value=frameAt(t);draw();
 }
 function tick(now){
   if(!playing)return;
@@ -488,6 +610,8 @@ test.onchange=()=>{
   }
   if(!circlePeak)circlePeak=1;
   seek.max=frames.length-1;
+  el('history').hidden=el('controls').hidden;
+  buildHistory();
   el('status').textContent=run.status.toUpperCase()+'  /  '+frames.length+' кадр.';
   go(duration*.8);preview=true;
 };
