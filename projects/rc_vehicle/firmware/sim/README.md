@@ -545,6 +545,36 @@ Golden replay-фикстура генерируется на clean-signal про
 `CHANNELS`, чтобы не подмешивать невалидный slip старых LOS-213 логов в fit.
 Для вторичной проверки передавайте `SLIP_CHANNELS` в `channel_metrics` явно.
 
+## Паспорта реальных машин (LOS-594)
+
+[Методика и шаблоны](../../docs/vehicle_identification.md) ·
+[Полнота и результаты](reports/los-594.md) · [Каталог](simlib/data/vehicles).
+Из этого каталога с установленными dev-зависимостями выполните
+
+```bash
+python vehicle_profile.py inspect himoto_sct16
+python vehicle_profile.py inspect hsp_flying_fish_1 --model four_wheel
+python vehicle_profile.py build himoto_sct16 --revision bldc-1 --allow-assumptions --out run.json
+python vehicle_profile.py replay run.json
+python -m reports.passport_identification
+python -m pytest -q tests/test_passports.py
+```
+
+По умолчанию действует строгий режим. Проверить отказ до установки мотора
+можно командой `python vehicle_profile.py build hsp_flying_fish_1 --revision rtr-1 --setup road --out hsp.json`.
+Вместо идентификатора допустим путь к отдельной ревизии.
+`python vehicle_profile.py diff old.json new.json` покажет изменения и список перепроверок.
+`python vehicle_profile.py validate run.json runs.csv` проверяет отложенные заезды
+с приводом из снимка. Обычный `validate_logs.py` работает с профилями v1 без VESC.
+
+`build` запускает динамическую модель с VESC в разомкнутом контуре, без железа,
+прошивки и случайного шума. Снимок создаётся только в новом файле. Архивируйте
+вместе с ним исходники текущего коммита. При повторе сверяются SHA-256 содержимого
+и модулей simlib, каталог паспортов не читается. Поля `params` и `vesc` передаются
+целиком в SimParams и VescConfig. `commands` содержит тройки из числа шагов,
+применённого газа и руля. Для другой модели укажите `--model four_wheel` и
+подготовьте отдельную ревизию с колеями и инерцией одного колеса.
+
 ## Запуск тестов
 
 ```bash

@@ -1,0 +1,572 @@
+{
+  "schema": "rc-passport-1",
+  "vehicle_id": "himoto_sct16",
+  "model": "Himoto SCT-16 HI4192 4WD",
+  "scale": 16,
+  "revision": "bldc-1",
+  "state": "Резервная, BLDC установлен, USB стенд",
+  "date": "2026-12-30",
+  "source": "docs/himoto_foc_bench.md, FOC-20261230-021742; docs/bom_ru.md",
+  "components": {
+    "motor": {
+      "id": "S26I03-R1676-3000",
+      "state": "installed",
+      "description": "Surpass Hobby KK 2445 Sensorless 3000KV"
+    },
+    "esc": {
+      "id": "mini410",
+      "state": "installed",
+      "description": "Flipsky Mini FSESC 4.20, USB COMM_SET_CURRENT, UART 115200"
+    },
+    "battery": {
+      "id": "bench-3s",
+      "state": "installed",
+      "description": "LiPo 3S, на входе 11,4–11,5 В в первых опытах, идентификатор уточнить"
+    },
+    "pinion": {
+      "id": "modified",
+      "state": "installed",
+      "description": "После переделки число зубьев проверить"
+    },
+    "wheels": {
+      "id": "set-1",
+      "state": "installed",
+      "description": "Сверить с каталогом"
+    },
+    "imu": {
+      "id": "imu",
+      "state": "planned",
+      "description": "Монтаж проверить"
+    }
+  },
+  "observations": [
+    {
+      "status": "catalog",
+      "source": "https://www.rcscrapyard.net/manuals/himoto/1-16-EP/1-16-EP-33.jpg",
+      "method": "HI4192, внешние размеры",
+      "date": null,
+      "uncertainty": "Точность источника не указана",
+      "values": {
+        "wheelbase_L": [
+          0.2,
+          "m"
+        ],
+        "diameter": [
+          0.074,
+          "m"
+        ],
+        "width": [
+          0.03,
+          "m"
+        ]
+      }
+    },
+    {
+      "status": "catalog",
+      "source": "https://www.rcscrapyard.net/manuals/himoto/1-16-EP/1-16-EP-16.jpg",
+      "method": "Штатные пары, проверить на экземпляре",
+      "date": null,
+      "uncertainty": "Точность источника не указана",
+      "values": {
+        "pinion": [
+          16,
+          "1"
+        ],
+        "spur": [
+          50,
+          "1"
+        ],
+        "bevel": [
+          11,
+          "1"
+        ],
+        "ring": [
+          39,
+          "1"
+        ]
+      }
+    },
+    {
+      "status": "catalog",
+      "source": "docs/himoto_foc_bench.md, FOC-20261230-021742",
+      "method": "Маркировка",
+      "date": null,
+      "uncertainty": "Точность источника не указана",
+      "values": {
+        "kv": [
+          314.1592653589793,
+          "rad/(s*V)"
+        ],
+        "pole_pairs": [
+          2,
+          "1"
+        ]
+      }
+    },
+    {
+      "status": "configured",
+      "source": "docs/himoto_foc_bench.md, FOC-20261230-021742",
+      "method": "Старые поля ESC, не использовать для расчёта",
+      "date": null,
+      "uncertainty": "Точность источника не указана",
+      "values": {
+        "legacy_ratio": [
+          2.769,
+          "1"
+        ],
+        "legacy_diameter": [
+          0.083,
+          "m"
+        ]
+      }
+    },
+    {
+      "status": "measured",
+      "source": "docs/himoto_foc_bench.md, FOC-20261230-021742",
+      "method": "VESC Tool, пиньон выведен из зацепления, без проверки под нагрузкой",
+      "date": "2026-12-30",
+      "uncertainty": "Точность источника не указана",
+      "values": {
+        "resistance_ohm": [
+          0.031198,
+          "ohm"
+        ],
+        "inductance_h": [
+          8.499e-06,
+          "H"
+        ],
+        "flux_wb": [
+          0.0009708,
+          "Wb"
+        ]
+      }
+    },
+    {
+      "status": "configured",
+      "source": "docs/himoto_foc_bench.md, FOC-20261230-021742",
+      "method": "HIMOTO_SAVED, стенд с вывешенными колёсами",
+      "date": "2026-12-30",
+      "uncertainty": "Точность источника не указана",
+      "values": {
+        "hw": [
+          "410",
+          "text"
+        ],
+        "fw": [
+          "6.06",
+          "text"
+        ],
+        "cells": [
+          3,
+          "1"
+        ],
+        "source": [
+          "bench",
+          "text"
+        ],
+        "drive_a": [
+          10.0,
+          "A"
+        ],
+        "brake_a": [
+          5.0,
+          "A"
+        ],
+        "drive_scale": [
+          0.0,
+          "1"
+        ],
+        "brake_scale": [
+          0.0,
+          "1"
+        ],
+        "discharge_a": [
+          5.0,
+          "A"
+        ],
+        "charge_a": [
+          0.0,
+          "A"
+        ],
+        "cut_start_v": [
+          10.5,
+          "V"
+        ],
+        "cut_end_v": [
+          9.9,
+          "V"
+        ],
+        "regen_start_v": [
+          12.3,
+          "V"
+        ],
+        "regen_end_v": [
+          12.6,
+          "V"
+        ],
+        "max_erpm": [
+          5235.987755982988,
+          "rad/s"
+        ],
+        "erpm_start": [
+          0.8,
+          "1"
+        ],
+        "bench_timeout_ms": [
+          1.0,
+          "s"
+        ],
+        "bench_timeout_brake_a": [
+          0.0,
+          "A"
+        ]
+      }
+    }
+  ],
+  "setups": {
+    "compact": {
+      "tires": "set-1",
+      "state": "installed",
+      "surface": "synthetic-dry",
+      "observations": [],
+      "assumptions": [
+        {
+          "status": "assumed",
+          "source": "LOS-594, сценарий compact",
+          "method": "Пробная масса и симметричная развесовка на базе 200 мм, проверить весами и подвесом",
+          "date": null,
+          "uncertainty": "Гипотеза для прогона, измерений нет",
+          "values": {
+            "mass": [
+              1.5,
+              "kg"
+            ],
+            "com_a": [
+              0.1,
+              "m"
+            ],
+            "com_b": [
+              0.1,
+              "m"
+            ],
+            "Iz": [
+              0.009,
+              "kg*m2"
+            ],
+            "com_height_m": [
+              0.045,
+              "m"
+            ]
+          }
+        },
+        {
+          "status": "assumed",
+          "source": "LOS-594, сценарий compact",
+          "method": "Пробное качение чуть ниже наружного радиуса 37 мм, 83 мм из ESC не подтверждены. Инерция приведена к колёсам",
+          "date": null,
+          "uncertainty": "Гипотеза для прогона, измерений нет",
+          "values": {
+            "wheel_radius_m": [
+              0.036,
+              "m"
+            ],
+            "wheel_inertia_eq_kg_m2": [
+              0.00032,
+              "kg*m2"
+            ]
+          }
+        },
+        {
+          "status": "assumed",
+          "source": "LOS-594, сценарий compact",
+          "method": "Проверка ограничения сцепления на условном сухом покрытии",
+          "date": null,
+          "uncertainty": "Гипотеза для прогона, измерений нет",
+          "values": {
+            "Caf": [
+              60.0,
+              "N/rad"
+            ],
+            "Car": [
+              60.0,
+              "N/rad"
+            ],
+            "tire_mu": [
+              0.85,
+              "1"
+            ],
+            "tire_shape_c": [
+              0.0,
+              "1"
+            ]
+          }
+        },
+        {
+          "status": "assumed",
+          "source": "simlib/sim_params.py @6432ebf",
+          "method": "Фиксированные настройки модели до измерения руления, IMU и потерь, неактивные каналы сохранены для экспорта",
+          "date": null,
+          "uncertainty": "Гипотеза для прогона, измерений нет",
+          "values": {
+            "drive_front_share": [
+              0.5,
+              "1"
+            ],
+            "max_accel": [
+              8.0,
+              "m/s2"
+            ],
+            "motor_tau": [
+              0.15,
+              "s"
+            ],
+            "motor_deadzone": [
+              0.05,
+              "1"
+            ],
+            "drag_coeff": [
+              0.8,
+              "1/s"
+            ],
+            "servo_max_deg": [
+              0.4363323129985824,
+              "rad"
+            ],
+            "servo_slew_dps": [
+              10.471975511965978,
+              "rad/s"
+            ],
+            "imu_pitch_deg": [
+              0.0,
+              "rad"
+            ],
+            "imu_roll_deg": [
+              0.0,
+              "rad"
+            ],
+            "imu_offset_x_m": [
+              0.0,
+              "m"
+            ],
+            "imu_offset_y_m": [
+              0.0,
+              "m"
+            ],
+            "gravity_ms2": [
+              9.80665,
+              "m/s2"
+            ],
+            "mag_field_mga": [
+              5e-05,
+              "T"
+            ],
+            "gyro_bias_dps": [
+              0.0,
+              "rad/s"
+            ],
+            "road_ax_sigma_0_g": [
+              0.29419949999999995,
+              "m/s2"
+            ],
+            "road_ax_sigma_per_ms": [
+              0.8825985,
+              "1/s"
+            ],
+            "road_ay_sigma_0_g": [
+              0.44129925,
+              "m/s2"
+            ],
+            "road_ay_sigma_per_ms": [
+              1.8632635,
+              "1/s"
+            ],
+            "road_az_sigma_0_g": [
+              0.4903325,
+              "m/s2"
+            ],
+            "road_az_sigma_per_ms": [
+              1.765197,
+              "1/s"
+            ],
+            "road_roll_rate_sigma_0_dps": [
+              0.13962634015954636,
+              "rad/s"
+            ],
+            "road_roll_rate_sigma_per_ms": [
+              0.2617993877991494,
+              "rad/m"
+            ],
+            "road_pitch_rate_sigma_0_dps": [
+              0.10471975511965977,
+              "rad/s"
+            ],
+            "road_pitch_rate_sigma_per_ms": [
+              0.20943951023931953,
+              "rad/m"
+            ],
+            "road_roll_frequency_hz": [
+              10.7,
+              "Hz"
+            ],
+            "road_pitch_frequency_hz": [
+              6.7,
+              "Hz"
+            ],
+            "road_attitude_damping": [
+              0.28,
+              "1"
+            ],
+            "four_wheel": [
+              0.0,
+              "1"
+            ]
+          }
+        },
+        {
+          "status": "assumed",
+          "source": "simlib/vesc_config.py HIMOTO_SIL @6432ebf",
+          "method": "Воспроизвести LOS-584 с G=18 до пересчёта пиньона. 2,769 устарело, каталог относится к штатной сборке",
+          "date": null,
+          "uncertainty": "Гипотеза для прогона, измерений нет",
+          "values": {
+            "gear_ratio": [
+              18,
+              "1"
+            ]
+          }
+        },
+        {
+          "status": "assumed",
+          "source": "simlib/vesc_config.py HIMOTO_SIL @6432ebf",
+          "method": "Только симуляция активного PWM вместо USB стенда, оба масштаба включены явно",
+          "date": null,
+          "uncertainty": "Гипотеза для прогона, измерений нет",
+          "values": {
+            "source": [
+              "vesc_pwm",
+              "text"
+            ],
+            "drive_scale": [
+              1.0,
+              "1"
+            ],
+            "brake_scale": [
+              1.0,
+              "1"
+            ]
+          }
+        },
+        {
+          "status": "assumed",
+          "source": "simlib/vesc_config.py HIMOTO_SIL @6432ebf",
+          "method": "Повторить условия LOS-584 до измерения Voc, потерь, Rbat и чтения PPM",
+          "date": null,
+          "uncertainty": "Гипотеза для прогона, измерений нет",
+          "values": {
+            "efficiency": [
+              0.9,
+              "1"
+            ],
+            "voc_v": [
+              11.5,
+              "V"
+            ],
+            "battery_ohm": [
+              0.05,
+              "ohm"
+            ],
+            "modulation": [
+              0.95,
+              "1"
+            ],
+            "power_w": [
+              100.0,
+              "W"
+            ],
+            "damping_ns_m": [
+              0.6,
+              "N*s/m"
+            ],
+            "wheels_up": [
+              false,
+              "bool"
+            ],
+            "min_us": [
+              0.001,
+              "s"
+            ],
+            "neutral_us": [
+              0.0015,
+              "s"
+            ],
+            "max_us": [
+              0.002,
+              "s"
+            ],
+            "reversed": [
+              false,
+              "bool"
+            ],
+            "deadband": [
+              0.0,
+              "1"
+            ],
+            "ppm_mode": [
+              "CURRENT_BRAKE_REV_HYST",
+              "text"
+            ],
+            "ppm_start_us": [
+              0.001,
+              "s"
+            ],
+            "ppm_center_us": [
+              0.0015,
+              "s"
+            ],
+            "ppm_end_us": [
+              0.002,
+              "s"
+            ],
+            "hyst": [
+              0.05,
+              "1"
+            ],
+            "curve": [
+              0.0,
+              "1"
+            ],
+            "brake_curve": [
+              0.0,
+              "1"
+            ],
+            "ramp_pos_s": [
+              0.2,
+              "s"
+            ],
+            "ramp_neg_s": [
+              0.1,
+              "s"
+            ],
+            "safe_start": [
+              true,
+              "bool"
+            ],
+            "direction_erpm": [
+              261.79938779914943,
+              "rad/s"
+            ],
+            "ppm_timeout_ms": [
+              0.2,
+              "s"
+            ],
+            "ppm_timeout_brake_a": [
+              0.0,
+              "A"
+            ]
+          }
+        }
+      ],
+      "basis": "818664415e1f4e6df6b9b98acf83298c820a524eeff0d74ac587ea849f66cf56"
+    }
+  }
+}
