@@ -72,6 +72,11 @@ class RoadNoiseModel:
         self._roll = _Ar2Resonator(np.random.default_rng(streams[3]))
         self._pitch = _Ar2Resonator(np.random.default_rng(streams[4]))
 
+    def accel_noise(self):
+        # Stationary noise floor only. Skip speed-dependent shake and AR(2).
+        sigma = (self.p.road_ax_sigma_0_g, self.p.road_ay_sigma_0_g, self.p.road_az_sigma_0_g)
+        return [rng.normal(0., max(0., sd)) for rng, sd in zip(self._accel_rng, sigma)]
+
     @staticmethod
     def _sigma(base: float, slope: float, speed_ms: float) -> float:
         return max(0.0, base + slope * abs(speed_ms))
@@ -259,13 +264,79 @@ def imu_accel(out: StepOutput, p: SimParams) -> tuple[float, float]:
     return out.long_accel + lx, out.lat_accel + ly
 
 
+def suspension_imu(out, p, slope_rad, bank_rad):
+    """Instantaneous specific force [g] and gyro [deg/s] in sensor axes.
+
+    R = Rx(roll) Ry(pitch). Express the moving pitch axis and the road
+    normal in the same road frame before differentiating or taking crosses.
+    """
+    vertical = out.vertical
+    _, roll, pitch = vertical.motion.q[:3]
+    _, dr, dp = vertical.motion.v[:3]
+    az, ddr, ddp = vertical.acceleration[:3]
+    c, s = math.cos(roll), math.sin(roll)
+    rot = _road_rot((roll, pitch))
+    # World orientation Rz(psi) Rx(bank) Ry(-grade) Rx(roll) Ry(pitch).
+    # Compose successive angular velocities in the common road frame.
+    plane = _road_rot((bank_rad, -slope_rad))
+    yaw_axis = plane.T[:, 2]
+    bank_axis = plane.T[:, 0]
+    pitch_axis = np.array([0.0, 1.0, 0.0])
+    db, ds = vertical.plane_rates
+    ddb, dds = vertical.plane_accel
+    omega = yaw_axis * out.yaw_rate
+    alpha = yaw_axis * out.yaw_accel
+    if db or ds or ddb or dds:
+        alpha += bank_axis * ddb + np.cross(omega, bank_axis * db)
+        omega += bank_axis * db
+        alpha += pitch_axis * dds + np.cross(omega, pitch_axis * ds)
+        omega += pitch_axis * ds
+    relative = np.array([dr, c * dp, s * dp])
+    alpha += np.array([ddr, c * ddp - s * dr * dp, s * ddp + c * dr * dp]) + np.cross(
+        omega, relative
+    )
+    omega += relative
+    arm = rot @ [p.imu_offset_x_m, p.imu_offset_y_m, p.imu_offset_z_m]
+    normal = p.gravity_ms2 * math.cos(slope_rad) * math.cos(bank_rad)
+    force = np.array([out.long_accel, out.lat_accel, normal + az])
+    force += np.cross(alpha, arm) + np.cross(omega, np.cross(omega, arm))
+    sensor = _mount_rot(p).T @ rot.T
+    return sensor @ force / p.gravity_ms2, np.degrees(sensor @ omega)
+
+
+def suspended_accel(out, p, slope_rad, bank_rad):
+    if not out.substeps:
+        return suspension_imu(out, p, slope_rad, bank_rad)[0]
+    return sum(
+        t * suspension_imu(o, p, slope_rad, bank_rad)[0] for t, o in out.substeps
+    ) / sum(t for t, _ in out.substeps)
+
+
 def sample_sensors(out: StepOutput, psi_rad: float, p: SimParams,
                    dt_ms: float, road_noise: RoadNoiseModel | None,
                    slope_rad: float, bank_rad: float, *,
                    with_mag: bool = True,
-                   accel: tuple[float, float] | None = None) -> SensorFrame:
+                   accel: tuple[float, ...] | None = None) -> SensorFrame:
     """Снять показания. dt_ms здесь — интервал измерений для модели шума."""
-    excitation = road_noise.sample(out.speed, dt_ms) if road_noise else None
+    if p.suspension and getattr(out, "vertical", None) is not None:
+        # Gyro and attitude at the last accepted sample. Integrate specific
+        # force over the exposure including any changes of contact state.
+        last = out.substeps[-1][1] if out.substeps else out
+        force, gyro = suspension_imu(last, p, slope_rad, bank_rad)
+        if accel is not None:
+            force = np.asarray(accel)
+        elif out.substeps:
+            force = suspended_accel(out, p, slope_rad, bank_rad)
+        if road_noise:
+            force = force + road_noise.accel_noise()
+        f = SensorFrame(ax=float(force[0]), ay=float(force[1]), az=float(force[2]),
+                        gx=float(gyro[0]), gy=float(gyro[1]), gz=float(gyro[2])+p.gyro_bias_dps)
+        if with_mag:
+            f.mag_present = True
+            f.mx, f.my, f.mz = synth_mag(psi_rad, p, last.vertical.motion.q[1:3],
+                                         slope_rad, bank_rad)
+        return f
+    excitation = road_noise.sample(out.speed, dt_ms) if road_noise and not p.suspension else None
     road_attitude = excitation.attitude_rad if excitation else None
     if accel is None:
         accel = imu_accel(out, p)

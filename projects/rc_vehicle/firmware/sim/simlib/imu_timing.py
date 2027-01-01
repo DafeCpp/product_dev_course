@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass
 
 from .frame import SensorFrame
-from .sensors import RoadNoiseModel, imu_accel, sample_sensors
+from .sensors import RoadNoiseModel, imu_accel, sample_sensors, suspended_accel
 from .vehicle_model import StepOutput, VehicleModel
 
 
@@ -50,7 +50,7 @@ class ImuSampler:
         self._measured = self._available = None
         self._time = self._last = self._count = 0
         self._next = timing.period_us
-        self._sum_x = self._sum_y = 0.0
+        self._sum_x = self._sum_y = self._sum_z = 0.0
         self.last_read: ImuRead | None = None
 
     def _sample(self, out, elapsed, accel=None):
@@ -69,7 +69,7 @@ class ImuSampler:
         if self._held is None:
             # До первой доставки в протоколе нет признака отсутствия IMU.
             m = self.model
-            rest = StepOutput(0, 0, 0, 0, 0)
+            rest = m.initial_output()
             self._held = sample_sensors(rest, m.state.psi, m.p, 0, None,
                                         m.slope_rad, m.bank_rad)
             self._enqueue(self._sample(initial, self.timing.period_us))
@@ -88,7 +88,12 @@ class ImuSampler:
         """После завершённого подшага. Период датчика не короче шага физики."""
         self._time += step_us
         if self.timing.average_accel:
-            x, y = imu_accel(out, self.model.p)
+            m = self.model
+            if m.p.suspension:
+                x, y, z = suspended_accel(out, m.p, m.slope_rad, m.bank_rad)
+                self._sum_z += step_us*z
+            else:
+                x, y = imu_accel(out, m.p)
             self._sum_x += step_us*x
             self._sum_y += step_us*y
         if self._time < self._next:
@@ -97,8 +102,10 @@ class ImuSampler:
         accel = None
         if self.timing.average_accel:
             accel = (self._sum_x/elapsed, self._sum_y/elapsed)
+            if self.model.p.suspension:
+                accel += (self._sum_z/elapsed,)
         self._enqueue(self._sample(out, elapsed, accel))
-        self._sum_x = self._sum_y = 0.0
+        self._sum_x = self._sum_y = self._sum_z = 0.0
         self._last = self._time
         # Сдвигаем идеальный срок, чтобы округление к сетке физики не накапливалось.
         self._next += self.timing.period_us
