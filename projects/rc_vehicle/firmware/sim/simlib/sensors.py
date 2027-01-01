@@ -5,7 +5,7 @@ SimParams.imu_pitch_deg/imu_roll_deg. Точные СК-конвенции ва�
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -76,7 +76,7 @@ class RoadNoiseModel:
     def _sigma(base: float, slope: float, speed_ms: float) -> float:
         return max(0.0, base + slope * abs(speed_ms))
 
-    def sample(self, speed_ms: float, dt_ms: int) -> RoadExcitation:
+    def sample(self, speed_ms: float, dt_ms: float) -> RoadExcitation:
         p = self.p
         accel_sigmas = (
             self._sigma(p.road_ax_sigma_0_g, p.road_ax_sigma_per_ms, speed_ms),
@@ -248,11 +248,29 @@ def make_frame(out: StepOutput, psi_rad: float, p: SimParams, dt_ms: int = 2,
     bank_rad — поперечный уклон (LOS-386), так же должен совпадать с
     VehicleModel.bank_rad.
     """
+    sample = sample_sensors(out, psi_rad, p, dt_ms, road_noise, slope_rad, bank_rad,
+                            with_mag=with_mag)
+    return control_frame(sample, dt_ms, rc_throttle, rc_steering, with_mag, wifi_keepalive)
+
+
+def imu_accel(out: StepOutput, p: SimParams) -> tuple[float, float]:
+    """Specific force в точке установки IMU [м/с²] до поворота и шума."""
+    lx, ly = lever_arm_accel(out, p)
+    return out.long_accel + lx, out.lat_accel + ly
+
+
+def sample_sensors(out: StepOutput, psi_rad: float, p: SimParams,
+                   dt_ms: float, road_noise: RoadNoiseModel | None,
+                   slope_rad: float, bank_rad: float, *,
+                   with_mag: bool = True,
+                   accel: tuple[float, float] | None = None) -> SensorFrame:
+    """Снять показания. dt_ms здесь — интервал измерений для модели шума."""
     excitation = road_noise.sample(out.speed, dt_ms) if road_noise else None
     road_attitude = excitation.attitude_rad if excitation else None
-    lever_x, lever_y = lever_arm_accel(out, p)
+    if accel is None:
+        accel = imu_accel(out, p)
     ax, ay, az = synth_accel(
-        out.long_accel + lever_x, out.lat_accel + lever_y, p,
+        *accel, p,
         excitation.accel_g if excitation else None,
         road_attitude, slope_rad, bank_rad)
     # Yaw rate — вокруг нормали к склону, т.е. уже ось Z корпуса: уклон
@@ -260,11 +278,21 @@ def make_frame(out: StepOutput, psi_rad: float, p: SimParams, dt_ms: int = 2,
     gx, gy, gz = synth_gyro(
         out.yaw_rate, p, excitation.gyro_dps if excitation else None,
         road_attitude)
-    f = SensorFrame(dt_ms=dt_ms, ax=ax, ay=ay, az=az, gx=gx, gy=gy, gz=gz)
+    f = SensorFrame(ax=ax, ay=ay, az=az, gx=gx, gy=gy, gz=gz)
     if with_mag:
         f.mag_present = True
         f.mx, f.my, f.mz = synth_mag(psi_rad, p, road_attitude, slope_rad,
                                      bank_rad)
+    return f
+
+
+def control_frame(sample: SensorFrame, dt_ms: int, rc_throttle: float | None,
+                  rc_steering: float | None, with_mag: bool, wifi_keepalive: bool) -> SensorFrame:
+    """Добавить текущие команды, сохранив отсчёт для повторного чтения."""
+    f = replace(sample, dt_ms=dt_ms)
+    if not with_mag:
+        f.mag_present = False
+        f.mx = f.my = f.mz = 0.0
     if rc_throttle is not None or rc_steering is not None:
         f.rc_present = True
         f.rc_throttle = rc_throttle or 0.0

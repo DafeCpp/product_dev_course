@@ -10,8 +10,9 @@
 import math
 import subprocess
 
+from .imu_timing import ImuSampler, ImuTiming
 from .profiles import get_profile
-from .sensors import RoadNoiseModel, make_frame
+from .sensors import RoadNoiseModel, control_frame, make_frame
 from .sim_host_runner import OversteerReplayConfig
 from .sim_params import SimParams
 from .vesc_config import VescConfig
@@ -55,12 +56,15 @@ class ClosedLoopSim:
                  lpf_cutoff_hz: float | None = None,
                  com_offset: tuple[float, float] | None = None,
                  start_com_calib_at_ms: int | None = None,
-                 *, physics_dt_us: int | None = 500, vesc: VescConfig | None = None):
+                 *, physics_dt_us: int | None = 500, vesc: VescConfig | None = None,
+                 imu_timing: ImuTiming | None = None):
         if vesc and vesc.source != "vesc_pwm":
             raise ValueError("ClosedLoopSim требует vesc_pwm")
         if physics_dt_us is not None and (
                 type(physics_dt_us) is not int or physics_dt_us <= 0):
             raise ValueError("physics_dt_us должен быть целым числом > 0")
+        if imu_timing is not None and physics_dt_us and imu_timing.period_us < physics_dt_us:
+            raise ValueError("period_us не может быть меньше шага физики")
         self._physics_dt_us = physics_dt_us
         self.p = (params if params is not None
                   else get_profile(DEFAULT_CLOSED_LOOP_PROFILE))
@@ -69,6 +73,9 @@ class ClosedLoopSim:
         # StepOutput предыдущего тика → сенсоры текущего кадра (на старте — покой).
         self.last_out = StepOutput(0.0, 0.0, 0.0, 0.0, 0.0)
         self.road_noise = RoadNoiseModel(self.p, noise_seed) if sensor_noise else None
+
+        self.imu = (ImuSampler(imu_timing, self.model, self.road_noise)
+                    if imu_timing is not None else None)
 
         args = [sim_host_bin, "--interactive"]
         if identity_calib:
@@ -141,13 +148,19 @@ class ClosedLoopSim:
         if remainder:
             raise ValueError("Период управления должен быть кратен physics_dt_us")
 
-        frame = make_frame(self.last_out, self.model.state.psi, self.p,
-                           dt_ms=dt_ms, rc_throttle=rc_throttle,
-                           rc_steering=rc_steering, with_mag=with_mag,
-                           wifi_keepalive=self.wifi_keepalive,
-                           road_noise=self.road_noise,
-                           slope_rad=self.model.slope_rad,
-                           bank_rad=self.model.bank_rad)
+        if self.imu is not None:
+            if self.imu.timing.period_us < step_us:
+                raise ValueError("period_us не может быть меньше шага физики")
+            frame = control_frame(self.imu.read(self.last_out), dt_ms, rc_throttle,
+                                  rc_steering, with_mag, self.wifi_keepalive)
+        else:
+            frame = make_frame(self.last_out, self.model.state.psi, self.p,
+                               dt_ms=dt_ms, rc_throttle=rc_throttle,
+                               rc_steering=rc_steering, with_mag=with_mag,
+                               wifi_keepalive=self.wifi_keepalive,
+                               road_noise=self.road_noise,
+                               slope_rad=self.model.slope_rad,
+                               bank_rad=self.model.bank_rad)
         self.proc.stdin.write(frame.to_csv() + "\n")
         self.proc.stdin.flush()
         line = self.proc.stdout.readline()
@@ -158,6 +171,8 @@ class ClosedLoopSim:
         dt = step_us / 1_000_000
         for _ in range(physics_substeps):
             self.last_out = self.model.step(dt, row["throttle"], row["steering"])
+            if self.imu is not None:
+                self.imu.advance(step_us, self.last_out)
         return row
 
     def set_slope(self, slope_deg: float) -> None:
