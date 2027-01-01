@@ -153,3 +153,56 @@ def test_grip_margin():
     assert wheels["FR"][10:] == [0, 0, 0]
     assert wheels["RL"][10:] == [3, .375, 8]
     assert wheels["RR"][10:] == [0, 0, 8]
+
+
+def test_force_trails_in_browser():
+    """Optional end-to-end check using a local Chromium installation."""
+    import shutil
+
+    chromium = shutil.which("chromium")
+    if not chromium:
+        pytest.skip("Chromium is not installed")
+    playwright = pytest.importorskip("playwright.sync_api")
+
+    def frame(t, force):
+        wheels = {name: [0.15, .09, 0, force, sign * force, 10, 0, 0, 0, .04, 0, 0, 62]
+                  for name, sign in zip(("FL", "FR", "RL", "RR"), (1, -1, 1, -1))}
+        return [t, 0, 0, 0, 0, 0, 0, 0, 0, 0, .15, .15, wheels]
+
+    def run(frames):
+        return dict(name="test", status="passed", car=1, frames=frames)
+
+    # Uneven sampling. The point at t=1 is exactly on the 3 s boundary.
+    data = [run([frame(t, x) for t, x in [(0, 9), (1, 2), (3.5, 3), (4, 4), (5, 8)]]),
+            run([frame(0, 7), frame(1, 0)[:12], frame(2, 5), frame(3, 6)])]
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=chromium)
+        page = browser.new_page()
+        page.set_content(render(data))
+
+        def trails():
+            return page.locator(".trail").evaluate_all(
+                "groups => groups.map(g => Array.from(g.children, p => p.getAttribute('d')).join(''))"
+            )
+
+        initial = trails()
+        assert len(initial) == 4
+        assert "4.00 -4.00" in initial[0] and "4.00 4.00" in initial[1]
+        assert "2.00 -2.00" in initial[0]
+        assert "9.00" not in initial[0] and "8.00" not in initial[0]
+        page.select_option("#trail", "1")
+        assert "2.00" not in trails()[0] and "3.00" in trails()[0]
+        page.select_option("#trail", "5")
+        assert "9.00" in trails()[0]
+        page.select_option("#trail", "0")
+        assert not any(trails())
+        page.select_option("#trail", "3")
+        page.click("#next")
+        assert "8.00" in trails()[0]
+        page.click("#prev")
+        assert trails() == initial
+        page.select_option("#test", index=1)
+        assert not any(trails())
+        page.click("#next")
+        assert "5.00" in trails()[0] and "7.00" not in trails()[0]
+        browser.close()
