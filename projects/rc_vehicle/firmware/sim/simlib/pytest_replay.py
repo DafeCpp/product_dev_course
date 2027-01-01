@@ -1,0 +1,101 @@
+"""Opt-in pytest recorder for VehicleModel runs. No firmware changes required."""
+
+import json
+from dataclasses import dataclass, field
+from functools import wraps
+from importlib.resources import files
+from pathlib import Path
+
+import pytest
+
+from .vehicle_model import StepOutput, VehicleModel
+
+
+@dataclass
+class Track:
+    elapsed: float = 0.0
+    frames: list[list[float]] = field(default_factory=list)
+    stride: int = 1
+    count: int = 0
+    last: list[float] = field(default_factory=list)
+
+    def record(self, car: VehicleModel, dt: float, out: StepOutput) -> None:
+        self.elapsed += dt
+        s, p = car.state, car.p
+        self.last = [self.elapsed, s.x, s.y, s.psi, out.delta_rad, s.v, s.vy,
+                     p.mass * out.long_accel, p.mass * out.lat_accel,
+                     out.slip_ratio, p.com_a, p.com_b]
+        if self.count % self.stride == 0:
+            self.frames.append(self.last)
+            if len(self.frames) >= 8000:
+                self.frames = self.frames[::2]
+                self.stride *= 2
+        self.count += 1
+
+    def export(self) -> list[list[float]]:
+        if self.frames[-1] is self.last:
+            return self.frames
+        return [*self.frames, self.last]
+
+
+_runs = pytest.StashKey[list[dict]]()
+_tracks = pytest.StashKey[dict[VehicleModel, Track]]()
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--force-replay", type=Path, help="Write RC test runs to HTML")
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    path = config.getoption("force_replay")
+    if path:
+        if path.suffix.lower() != ".html" or config.getoption("numprocesses", 0):
+            raise pytest.UsageError("--force-replay requires .html and serial pytest")
+        config.stash[_runs] = []
+
+
+@pytest.fixture(autouse=True)
+def record_motion(request: pytest.FixtureRequest):
+    if _runs not in request.config.stash:
+        yield
+        return
+    tracks: dict[VehicleModel, Track] = {}
+    request.node.stash[_tracks] = tracks
+    step = VehicleModel.step
+
+    @wraps(step)
+    def capture(self: VehicleModel, dt: float, throttle: float, steering: float) -> StepOutput:
+        result = step(self, dt, throttle, steering)
+        if self not in tracks:
+            tracks[self] = Track()
+        tracks[self].record(self, dt, result)
+        return result
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(VehicleModel, "step", capture)
+        yield
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
+    report = yield
+    if report.when == "call" and _tracks in item.stash:
+        for i, track in enumerate(item.stash[_tracks].values(), 1):
+            item.config.stash[_runs].append({
+                "name": item.nodeid, "car": i, "status": report.outcome,
+                "frames": track.export(),
+            })
+        del item.stash[_tracks]
+    return report
+
+
+def render(runs: list[dict]) -> str:
+    template = files("simlib").joinpath("force_replay.html").read_text(encoding="utf-8")
+    payload = json.dumps(runs, allow_nan=False, separators=(",", ":"))
+    return template.replace("/*RUNS*/", payload.replace("<", r"\u003c"))
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    if _runs in session.config.stash:
+        path = session.config.getoption("force_replay")
+        path.write_text(render(session.config.stash[_runs]), encoding="utf-8")
