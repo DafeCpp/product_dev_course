@@ -195,3 +195,12 @@ def test_fit_keeps_fixed_height():
     for fit, data in ((fit_params, drive), (fit_params_multi, [drive])):
         fitted, _ = fit(data, base, ["max_accel"])
         assert fitted.com_height_m == base.com_height_m
+
+
+def test_fit_keeps_wheel_geometry():
+    p = SimParams(wheel_radius_m=0.04, wheel_inertia_eq_kg_m2=0.00048)
+    drive = _synthetic_drive(p, n=100)
+    for fit, data in ((fit_params, drive), (fit_params_multi, [drive])):
+        fitted, _ = fit(data, p, ["max_accel"])
+        assert fitted.wheel_radius_m == p.wheel_radius_m
+        assert fitted.wheel_inertia_eq_kg_m2 == p.wheel_inertia_eq_kg_m2

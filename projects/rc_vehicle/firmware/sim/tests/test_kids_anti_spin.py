@@ -57,11 +57,14 @@ REAR_BIASED_FRONT_SHARE = 0.2
 
 def _run(*, mu: float, anti_spin: bool, front_share: float = 0.5,
          straight_ticks: int, turn_ticks: int = 0,
-         sensor_noise: bool = False) -> dict:
+         sensor_noise: bool = False, inertia: float = 0.0) -> dict:
     """Газ в пол; после straight_ticks — полный руль на turn_ticks."""
     p = get_profile("fitted_2026_08_02")
     p.tire_mu = mu
     p.drive_front_share = front_share
+    if inertia:
+        p.wheel_radius_m = 0.04
+        p.wheel_inertia_eq_kg_m2 = inertia
     with ClosedLoopSim(BIN, params=p, dynamic=True, drive_mode="kids",
                        kids_anti_spin=anti_spin,
                        sensor_noise=sensor_noise) as sim:
@@ -195,3 +198,13 @@ def test_anti_spin_reduces_slide_on_slippery_turn():
     assert kids["steer_limit_ticks"] > 0
     assert kids["peak_beta_deg"] < 0.8 * ref["peak_beta_deg"]
     assert kids["final_yaw_rate_rps"] > 0.7
+
+
+def test_ice_launch_with_explicit_inertia():
+    """LOS-583: прошивка реагирует через IMU, без передачи ей wheel_v."""
+    args = dict(mu=ICE_MU, straight_ticks=1500, inertia=0.00048)
+    off = _run(anti_spin=False, **args)
+    on = _run(anti_spin=True, **args)
+    assert on["wheelspin_ticks"] > 0
+    assert 0 < on["spin_ticks"] < off["spin_ticks"]
+    assert on["peak_slip_ratio"] < off["peak_slip_ratio"]

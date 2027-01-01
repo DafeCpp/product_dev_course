@@ -452,3 +452,26 @@ def test_invalid_height(height, tmp_path):
         save_profile(p, tmp_path / "invalid.json")
     with pytest.raises(ValueError, match="com_height_m"):
         VehicleModel(p)
+
+
+def test_wheel_profile_round_trip(tmp_path):
+    p = load_profile(_write(tmp_path, _valid()))
+    assert p.wheel_radius_m == p.wheel_inertia_eq_kg_m2 == 0
+    p.wheel_radius_m = 0.04
+    p.wheel_inertia_eq_kg_m2 = 0.00048
+    path = tmp_path / "wheels.json"
+    save_profile(p, path)
+    assert load_profile(path) == p
+
+
+@pytest.mark.parametrize("params", [
+    {"wheel_inertia_eq_kg_m2": 0.00048},
+    {"wheel_inertia_eq_kg_m2": 0.00048, "wheel_radius_m": 0},
+    *[{field: value} for field in ("wheel_radius_m", "wheel_inertia_eq_kg_m2")
+      for value in (-1, float("inf"), float("nan"), True, "0.04")],
+])
+def test_bad_wheel_params(tmp_path, params):
+    with pytest.raises(ValueError, match="wheel_"):
+        SimParams(**params)
+    with pytest.raises(ProfileError, match="wheel_"):
+        load_profile(_write(tmp_path, _valid(params=params)))

@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass
 
 from .sim_params import SimParams
+from .wheel_contact import solve_contact
 
 # Границы чистых веток. Между ними плавно включаем боковую динамику.
 _KINEMATIC_MAX_SPEED = 0.2  # м/с
@@ -65,7 +66,7 @@ class VehicleModel:
         продольный, задан в СК корпуса и от курса не зависит.
         """
         self.p = params or SimParams()
-        self.p.validate_height()
+        self.p.validate_geometry()
         self.dynamic = dynamic
         self.state = VehicleState()
         self.slope_rad = math.radians(slope_deg)
@@ -101,6 +102,12 @@ class VehicleModel:
         p = self.p
         s = self.state
 
+        if not math.isfinite(dt) or dt < 0:
+            raise ValueError("dt должен быть конечным и неотрицательным")
+        if p.wheel_inertia_eq_kg_m2 and dt == 0:
+            return StepOutput(0.0, 0.0, s.r, s.v, math.radians(s.servo_deg),
+                              s.wheel_v, self._slip_ratio())
+
         # Мотор: ускорение первого порядка + линейное сопротивление.
         # Точная дискретизация лага (устойчива при любом dt/τ, важно для fitting).
         a_cmd = self._motor_accel_cmd(throttle)
@@ -109,14 +116,25 @@ class VehicleModel:
         # именно её меряет акселерометр. Тяжесть вдоль склона меняет скорость,
         # но акселерометром не видна (свободное падение по склону).
         grade_accel = p.gravity_ms2 * math.sin(self.slope_rad)
-        long_accel = self._traction_limited_accel(dt, grade_accel)
-        # v — продольная скорость в СК корпуса, поэтому у твёрдого тела
-        # v̇x = Fx/m + r·vy (у боковой оси симметрично v̇y = Fy/m − r·vx).
-        # Без связи занос не тратил скорость, и β в силовом заносе рос без
-        # предела, а акселерометр не видел −r·vy (LOS-380).
-        s.v += (long_accel - grade_accel + s.r * s.vy) * dt
-        if not self._wheels_spinning:
-            s.wheel_v = s.v
+        if p.wheel_inertia_eq_kg_m2 > 0:
+            # Решатель уже обновляет обе скорости одним импульсом.
+            low, high = self._traction_limits() if p.tire_mu > 0 else (-math.inf, math.inf)
+            s.wheel_v, s.v, force = solve_contact(
+                dt=dt, mass=p.mass, radius=p.wheel_radius_m,
+                inertia=p.wheel_inertia_eq_kg_m2, u=s.wheel_v, v=s.v,
+                q=s.r * s.vy - grade_accel, torque=p.mass * p.wheel_radius_m * s.accel,
+                damping=p.mass * p.drag_coeff,
+                force_min=p.mass * low, force_max=p.mass * high)
+            long_accel = force / p.mass
+        else:
+            long_accel = self._traction_limited_accel(dt, grade_accel)
+            # v — продольная скорость в СК корпуса, поэтому у твёрдого тела
+            # v̇x = Fx/m + r·vy (у боковой оси симметрично v̇y = Fy/m − r·vx).
+            # Без связи занос не тратил скорость, и β в силовом заносе рос без
+            # предела, а акселерометр не видел −r·vy (LOS-380).
+            s.v += (long_accel - grade_accel + s.r * s.vy) * dt
+            if not self._wheels_spinning:
+                s.wheel_v = s.v
 
         delta = self._servo_angle(steering, dt)
         r_prev = s.r

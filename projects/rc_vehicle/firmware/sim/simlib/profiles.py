@@ -7,7 +7,7 @@ JSON-файлы в `simlib/data/profiles/` — единственный исто
 
 Физические диапазоны (масса > 0 и т.п.) намеренно НЕ проверяются: положительность
 уже гарантирует `validation.fit_params`, а range-check заблокировал бы легитимные
-эксперименты. Исключение — высота ЦМ, для неё допустимы только значения ≥ 0.
+эксперименты. Исключения для геометрии и вращения колёс задаёт SimParams.
 """
 
 import difflib
@@ -256,7 +256,7 @@ def save_profile(params: SimParams, path: str | os.PathLike[str], *,
     """
     # SimParams можно изменить после создания. Проверяем до открытия файла.
     try:
-        params.validate_height()
+        params.validate_geometry()
     except ValueError as exc:
         raise ProfileError(f"{path}: {exc}") from exc
     prov = provenance or Provenance(category="synthetic", source="save_profile()")
