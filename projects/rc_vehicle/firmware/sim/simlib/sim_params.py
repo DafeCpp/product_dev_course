@@ -7,6 +7,29 @@
 import math
 from dataclasses import dataclass
 
+SUSPENSION_FIELDS = frozenset(
+    [
+        "suspension",
+        "Ixx_s",
+        "Iyy_s",
+        "imu_offset_z_m",
+        "unsprung_mass_front",
+        "ks_front",
+        "cs_front",
+        "kt_front",
+        "ct_front",
+        "bump_front",
+        "droop_front",
+        "unsprung_mass_rear",
+        "ks_rear",
+        "cs_rear",
+        "kt_rear",
+        "ct_rear",
+        "bump_rear",
+        "droop_rear",
+    ]
+)
+
 
 @dataclass
 class SimParams:
@@ -97,6 +120,26 @@ class SimParams:
     lateral_load_transfer: float = 0.0  # numeric switch for schema 1
     lateral_moment_front_share: float = 0.5  # roll moment, independent of drive
 
+    # LOS-592: SI, per wheel. Zero values in legacy profiles mean unspecified.
+    suspension: float = 0.0
+    Ixx_s: float = 0.0
+    Iyy_s: float = 0.0
+    imu_offset_z_m: float = 0.0
+    unsprung_mass_front: float = 0.0
+    ks_front: float = 0.0
+    cs_front: float = 0.0
+    kt_front: float = 0.0
+    ct_front: float = 0.0
+    bump_front: float = 0.0
+    droop_front: float = 0.0
+    unsprung_mass_rear: float = 0.0
+    ks_rear: float = 0.0
+    cs_rear: float = 0.0
+    kt_rear: float = 0.0
+    ct_rear: float = 0.0
+    bump_rear: float = 0.0
+    droop_rear: float = 0.0
+
     def __post_init__(self) -> None:
         self.validate_geometry()
 
@@ -108,10 +151,36 @@ class SimParams:
 
     def validate_geometry(self) -> None:
         self.validate_height()
+        for key in SUSPENSION_FIELDS:
+            value = getattr(self, key)
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError(f"Invalid parameter {key}")
+        if self.suspension not in (0, 1):
+            raise ValueError("Invalid suspension switch or IMU height")
+        if self.suspension:
+            if not self.four_wheel or self.lateral_load_transfer:
+                raise ValueError(
+                    "Suspension requires four_wheel with static transfer off"
+                )
+            for key in SUSPENSION_FIELDS - {"imu_offset_z_m"}:
+                value = getattr(self, key)
+                if value < 0 or (value == 0 and not key.startswith(("cs_", "ct_"))):
+                    raise ValueError(f"Invalid suspension parameter {key}")
+            if (
+                not self.wheelbase_L > 0
+                or self.unsprung_mass_front
+                >= self.mass * self.com_b / (2 * self.wheelbase_L)
+                or self.unsprung_mass_rear
+                >= self.mass * self.com_a / (2 * self.wheelbase_L)
+            ):
+                raise ValueError(
+                    "Suspension requires positive sprung load on each axle"
+                )
         if self.four_wheel not in (0, 1) or self.ackermann not in (0, 1):
             raise ValueError("four_wheel and ackermann must be 0 or 1")
         if self.lateral_load_transfer not in (0, 1) or (
-                self.lateral_load_transfer and not self.four_wheel):
+            self.lateral_load_transfer and not self.four_wheel
+        ):
             raise ValueError("lateral_load_transfer must be 0 or 1 and requires four_wheel")
         if not 0 <= self.lateral_moment_front_share <= 1:
             raise ValueError("lateral_moment_front_share must lie in [0, 1]")

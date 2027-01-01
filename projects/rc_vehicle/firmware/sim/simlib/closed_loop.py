@@ -15,9 +15,8 @@ from .profiles import get_profile
 from .sensors import RoadNoiseModel, control_frame, make_frame
 from .sim_host_runner import OversteerReplayConfig
 from .sim_params import SimParams
+from .vehicle_model import VehicleModel
 from .vesc_config import VescConfig
-from .vehicle_model import StepOutput, VehicleModel
-
 
 # Closed-loop SIL моделирует конкретную машинку, поэтому его штатный профиль —
 # последний полностью измеренный. SimParams()/VehicleModel() остаются generic
@@ -71,7 +70,7 @@ class ClosedLoopSim:
         self.model = VehicleModel(self.p, dynamic=dynamic, slope_deg=slope_deg,
                                   bank_deg=bank_deg, vesc=vesc)
         # StepOutput предыдущего тика → сенсоры текущего кадра (на старте — покой).
-        self.last_out = StepOutput(0.0, 0.0, 0.0, 0.0, 0.0)
+        self.last_out = self.model.initial_output()
         self.road_noise = RoadNoiseModel(self.p, noise_seed) if sensor_noise else None
 
         self.imu = (ImuSampler(imu_timing, self.model, self.road_noise)

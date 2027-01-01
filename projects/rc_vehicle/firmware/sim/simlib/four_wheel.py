@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from .lateral import axle_force
 from .load_transfer import LoadTransfer, distribute
 from .sim_params import SimParams
+from .suspension import Midpoint, Response
 
 NAMES = ("FL", "FR", "RL", "RR")
 TOL = 1e-9  # N, N m
@@ -86,7 +87,8 @@ class Solution:
     wrench: tuple[float, float, float]
     residual: float
     evaluations: int
-    transfer: LoadTransfer
+    transfer: LoadTransfer | None
+    vertical: Response | None = None
 
 
 class ContactConvergenceError(RuntimeError):
@@ -108,6 +110,7 @@ def solve(
     damping: float,
     gravity: tuple[float, float],
     axle_loads: Callable[[float], tuple[float, float]],
+    vertical: Midpoint | None = None,
 ) -> Solution:
     """Eliminate four spins analytically, solve just three total wrench equations."""
     from scipy.optimize import root
@@ -126,7 +129,7 @@ def solve(
     # Distribute the holding force in proportion to support (zero yaw moment).
     hold = None
     if (
-        p.lateral_load_transfer
+        (p.lateral_load_transfer or vertical is not None)
         and gy
         and not gx
         and not torque
@@ -135,6 +138,11 @@ def solve(
         and not any(patch.delta for patch in patches)
     ):
         nf, nr = axle_loads(0.0)
+        if vertical is not None:
+            static = vertical.solve(0.0, -p.mass * gy)
+            # Holding proportional to support is yaw-free only at static trim.
+            if abs(sum(static[:2]) - nf) + abs(sum(static[2:]) - nr) > 1e-10:
+                nf = nr = 0.0
         if nf + nr > 0 and min(mu) * (nf + nr) >= abs(p.mass * gy):
             hold = -p.mass * gy / (nf + nr)
 
@@ -147,12 +155,17 @@ def solve(
         yfree = 0.0 if hold is not None else y0 + dt * (gy + fy_total / p.mass)
         v = (xfree + a * yfree) / (1 + a * a)
         y = (yfree - a * xfree) / (1 + a * a)
-        loads = distribute(p, *axle_loads(fx_total / p.mass), fy_total)
+        loads = None
+        if vertical is None:
+            loads = distribute(p, *axle_loads(fx_total / p.mass), fy_total)
+            normals = loads.normals
+        else:
+            normals = vertical.solve(fx_total, fy_total)
         forces = []
         contacts = []
         for index, patch, w, friction in rows:
             vx, vy = patch.velocity(v, y, r)
-            normal = loads.normals[index]
+            normal = float(normals[index])
             limit = friction * normal if normal > 0 else 0.0
             drive = patch.weight * torque
             drag = patch.weight * damping
@@ -193,6 +206,21 @@ def solve(
         actual = tuple(map(math.fsum, zip(*forces)))
         error = tuple(x - f for x, f in zip(wrench, actual))
         if snapshot:
+            if vertical is not None:
+                response = vertical.solve(*actual[:2], snapshot=True)
+                load_error = max(
+                    abs(x - y) for x, y in zip(normals, response.normals, strict=True)
+                )
+                return Solution(
+                    (v, y, r),
+                    tuple(contacts),
+                    actual,
+                    max(*map(abs, error), load_error, response.residual),
+                    evaluations,
+                    None,
+                    response,
+                )
+            assert loads is not None
             # Check load consistency against the final rotated forces too.
             check = distribute(p, *axle_loads(actual[0] / p.mass), actual[1])
             load_error = max(abs(x - y) for x, y in zip(loads.normals, check.normals))

@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from . import four_wheel, lateral
 from .load_transfer import LoadTransfer
 from .sim_params import SimParams
+from .suspension import Motion, Response, Road, Suspension, VerticalError
 from .vesc import VescDrive
 from .vesc_config import VescConfig
 from .wheel_contact import solve_contact
@@ -64,6 +65,7 @@ class FourWheelOutput(StepOutput):
     residual: float = 0.0
     evaluations: int = 0
     transfer: LoadTransfer | None = None
+    vertical: Response | None = None
     # Only populated on subdivision. Contacts/transfer describe the last leaf.
     substeps: tuple[tuple[float, "FourWheelOutput"], ...] = ()
 
@@ -71,7 +73,7 @@ class FourWheelOutput(StepOutput):
 class VehicleModel:
     def __init__(self, params: SimParams | None = None, dynamic: bool = False,
                  slope_deg: float = 0.0, bank_deg: float = 0.0,
-                 *, vesc: VescConfig | None = None):
+                 *, vesc: VescConfig | None = None, road: Road | None = None):
         """slope_deg: продольный уклон (LOS-367), >0 — подъём в гору.
 
         Здесь — только физика скорости (тяжесть вдоль склона); реакцию опоры
@@ -99,12 +101,65 @@ class VehicleModel:
         self.bank_rad = math.radians(bank_deg)
         self._wheels_spinning = False
         self._spin_dir = 1.0
+        self.road = road
+        self._reset_suspension()
+
+    def _reset_suspension(self):
+        self.suspension = Suspension(self.p, self._gn()) if self.p.suspension else None
+        self.motion = Motion()
+        self._initial_ay = 0.0
+        self._plane = self.bank_rad, -self.slope_rad
+        self._plane_rates = (0.0, 0.0)
+        if self.suspension and not self.slope_rad:
+            # Pure bank, supported at rest by lateral friction.
+            fy = -self.p.mass * self._bank_accel()
+            if (
+                not self.p.tire_mu
+                or abs(fy) <= self.p.mass * self._gn() * self.p.tire_mu
+            ):
+                self.motion = self.suspension.equilibrium(fy=fy)
+                self._initial_ay = fy / self.p.mass
+
+    def initial_output(self) -> StepOutput:
+        if self.suspension:
+            return FourWheelOutput(
+                0.0,
+                self._initial_ay,
+                0.0,
+                0.0,
+                0.0,
+                vertical=self.suspension.initial(self.motion),
+            )
+        return StepOutput(0.0, 0.0, 0.0, 0.0, 0.0)
+
+    def _gn(self):
+        return self.p.gravity_ms2 * math.cos(self.slope_rad) * math.cos(self.bank_rad)
+
+    def _road_at(self, offset):
+        if self.road is None:
+            return (0.0,) * 4
+        s = self.state
+        # First-order pose prediction from the accepted state of this substep.
+        c, sn = math.cos(s.psi), math.sin(s.psi)
+        x = s.x + offset * (c * s.v - sn * s.vy)
+        y = s.y + offset * (sn * s.v + c * s.vy)
+        c, sn = math.cos(s.psi + offset * s.r), math.sin(s.psi + offset * s.r)
+        heights = tuple(
+            self.road(
+                x + c * a - sn * b, y + sn * a + c * b, self.motion.time + offset, i
+            )
+            for i, (a, b) in enumerate(zip(self.suspension.x, self.suspension.y))
+        )
+        if not all(map(math.isfinite, heights)):
+            raise ValueError("Non-finite road height")
+        return heights
 
     def reset(self) -> None:
         """Reset actuators, contacts and local road overrides, preserving grade."""
         self.state = VehicleState()
         self.vesc = VescDrive(self.vesc.c) if self.vesc else None
         self.local_mu = self.lateral_stats = None
+        self._reset_suspension()
         self._wheels_spinning = False
         self._spin_dir = 1.0
 
@@ -161,6 +216,29 @@ class VehicleModel:
         # но акселерометром не видна (свободное падение по склону).
         grade_accel = p.gravity_ms2 * math.sin(self.slope_rad)
         if p.four_wheel:
+            if self.suspension:
+                grade_accel *= math.cos(self.bank_rad)
+                out = self._suspended_step(dt, throttle, steering, grade_accel)
+                # The macro plane is sampled once per external step. Retries
+                # and subdivisions must not differentiate it a second time.
+                plane = self.bank_rad, -self.slope_rad
+                rates = tuple((x - y) / dt for x, y in zip(plane, self._plane))
+                accel = tuple((x - y) / dt for x, y in zip(rates, self._plane_rates))
+                self._plane, self._plane_rates = plane, rates
+                if any(rates) or any(accel):
+
+                    def orient(z):
+                        return replace(
+                            z,
+                            plane_rates=rates,
+                            plane_accel=accel,
+                            outside=z.outside or max(map(abs, rates)) > 2.0,
+                        )
+
+                    out.vertical = orient(out.vertical)
+                    for _, leaf in out.substeps:
+                        leaf.vertical = orient(leaf.vertical)
+                return out
             return self._advance_four(dt, throttle, steering, grade_accel, 0)
         self._motor_lag(dt, throttle)
         if p.wheel_inertia_eq_kg_m2 > 0:
@@ -236,22 +314,64 @@ class VehicleModel:
             a_cmd = self._motor_accel_cmd(throttle)
             s.accel += (a_cmd - s.accel) * (1.0 - math.exp(-dt / p.motor_tau))
 
+    def _suspended_step(self, dt, throttle, steering, grade):
+        limit = self.suspension.max_dt
+        if self.vesc:
+            us = round(dt * 1e6)
+            if us < 1 or abs(us - dt * 1e6) > 1e-6 or limit < 1e-6:
+                raise ValueError("Suspension and ESC require whole microseconds")
+            count = math.ceil(us / int(limit * 1e6))
+        else:
+            count = math.ceil(dt / limit)
+        if count > 128:
+            raise ValueError("Suspension requires more than 128 substeps")
+        if count == 1:
+            return self._advance_four(dt, throttle, steering, grade, 0)
+        before, motion, drive = (
+            copy.copy(self.state),
+            self.motion,
+            copy.deepcopy(self.vesc),
+        )
+        leaves = []
+        try:
+            for i in range(count):
+                duration = (
+                    (us // count + (i < us % count)) / 1e6 if drive else dt / count
+                )
+                leaf = self._advance_four(duration, throttle, steering, grade, 0)
+                leaves.extend(leaf.substeps or ((duration, leaf),))
+        except Exception:
+            vars(self.state).update(vars(before))
+            self.motion, self.vesc = motion, drive
+            raise
+        return replace(
+            leaf,
+            long_accel=sum(t * o.long_accel for t, o in leaves) / dt,
+            lat_accel=sum(t * o.lat_accel for t, o in leaves) / dt,
+            yaw_accel=(leaf.yaw_rate - before.r) / dt,
+            evaluations=sum(o.evaluations for _, o in leaves),
+            residual=max(o.residual for _, o in leaves),
+            substeps=tuple(leaves),
+        )
+
     def _advance_four(self, dt: float, throttle: float, steering: float,
                       grade: float, depth: int) -> FourWheelOutput:
         # Keep the caller's VehicleState reference valid even on failed retries.
         before = copy.copy(self.state)
+        motion = self.motion
         drive = copy.deepcopy(self.vesc) if self.vesc else None
 
         def restore():
             vars(self.state).update(vars(before))
             self.vesc = drive
+            self.motion = motion
 
         try:
             self._motor_lag(dt, throttle)
             return self._step_four(dt, throttle, steering, grade)
-        except four_wheel.ContactConvergenceError:
+        except (four_wheel.ContactConvergenceError, VerticalError):
             restore()
-            if not self.p.lateral_load_transfer or depth >= 3:
+            if not (self.p.lateral_load_transfer or self.suspension) or depth >= 3:
                 raise
             # The ESC clock advances only in whole microseconds.
             first_dt = second_dt = dt / 2
@@ -262,14 +382,14 @@ class VehicleModel:
                 first_dt = (us // 2) / 1e6
                 second_dt = (us - us // 2) / 1e6
                 self.vesc = copy.deepcopy(drive)
-        except (ValueError, RuntimeError, ArithmeticError):
+        except Exception:
             restore()
             raise
 
         try:
             a = self._advance_four(first_dt, throttle, steering, grade, depth+1)
             b = self._advance_four(second_dt, throttle, steering, grade, depth+1)
-        except (ValueError, RuntimeError, ArithmeticError):
+        except Exception:
             restore()
             raise
         # The IMU sees the time-weighted force over the requested interval.
@@ -301,9 +421,34 @@ class VehicleModel:
             torque = p.mass * p.wheel_radius_m * s.accel
             damping = p.mass * p.drag_coeff
 
+        vertical = None
+        if self.suspension:
+            road0, road1 = self._road_at(0), self._road_at(dt)
+            vertical = self.suspension.prepare(
+                self.motion, dt, road0, road1, self._gn()
+            )
         result = four_wheel.solve(
-            p, dt, patches, s.omega, mu, (s.v, s.vy, s.r), torque, damping,
-            (-grade_accel, self._bank_accel()), self._axle_loads)
+            p,
+            dt,
+            patches,
+            s.omega,
+            mu,
+            (s.v, s.vy, s.r),
+            torque,
+            damping,
+            (-grade_accel, self._bank_accel()),
+            self._axle_loads,
+            vertical,
+        )
+        if result.vertical:
+            # Resolve touchdown/liftoff more closely than the modal time step.
+            if dt > 0.0001251:
+                a = self.suspension.n0 / self.suspension.kt
+                start = a + road0 - self.motion.q[3:]
+                end = a + road1 - result.vertical.motion.q[3:]
+                if any((start > 0) != (end > 0)):
+                    raise VerticalError("Refine contact transition")
+            self.motion = result.vertical.motion
         contacts = result.contacts
         s.v, s.vy, s.r = result.velocity
         s.omega = tuple(i.omega for i in contacts)
@@ -316,7 +461,7 @@ class VehicleModel:
             fx/p.mass, fy/p.mass, s.r, s.v, delta, s.wheel_v,
             four_wheel.slip(s.wheel_v, vx), mz/p.Iz, contacts,
             abs(worst.kappa), worst.patch.name, result.residual, result.evaluations,
-            result.transfer)
+            result.transfer, result.vertical)
 
     # ── Сцепление (LOS-370) ──────────────────────────────────────────────────
     def _axle_loads(self, drive_accel: float = 0.0) -> tuple[float, float]:
