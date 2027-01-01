@@ -117,13 +117,14 @@ def test_spin_and_slip_survive_decimation():
     assert len(frames) == 3
     wheels = frames[-1][12]
     for phase, contact in zip(phases, out.contacts, strict=True):
-        omega, slip, angle, radius, _, _ = wheels[contact.patch.name][6:]
+        omega, slip, angle, radius, _, _, limit = wheels[contact.patch.name][6:]
         assert omega == contact.omega < 0
         assert slip == contact.kappa
         assert angle == pytest.approx(phase % math.tau)
         assert radius == car.p.wheel_radius_m
+        assert limit == pytest.approx(contact.mu * contact.normal)
     assert wheels["FL"][7] < 0
-    assert wheels["FL"][10:] == [0, 0]
+    assert wheels["FL"][10:] == [0, 0, 0]
     assert wheels["FR"][10] > 0
 
 
@@ -143,5 +144,12 @@ def test_grip_margin():
     assert grip_margin(unlimited) == (None, None)
     assert grip_margin(replace(unlimited, normal=0)) == (0, 0)
     track = Track()
-    track.record(car, .002, replace(out, contacts=(unlimited, *out.contacts[1:])))
-    assert 'null,null' in json.dumps(track.export(), allow_nan=False, separators=(',', ':'))
+    contacts = (unlimited, replace(unlimited, normal=0), c, replace(c, fx=8, fy=0))
+    contacts = tuple(replace(sample, patch=orig.patch)
+                     for sample, orig in zip(contacts, out.contacts, strict=True))
+    track.record(car, .002, replace(out, contacts=contacts))
+    wheels = json.loads(json.dumps(track.export(), allow_nan=False))[0][12]
+    assert wheels["FL"][10:] == [None, None, None]
+    assert wheels["FR"][10:] == [0, 0, 0]
+    assert wheels["RL"][10:] == [3, .375, 8]
+    assert wheels["RR"][10:] == [0, 0, 8]
