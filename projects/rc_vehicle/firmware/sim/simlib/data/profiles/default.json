@@ -9,6 +9,8 @@
   "recommended_dynamic": false,
   "params": {
     "mass": 3.0,
+    "wheel_radius_m": 0.0,
+    "wheel_inertia_eq_kg_m2": 0.0,
     "wheelbase_L": 0.30,
     "com_a": 0.15,
     "com_height_m": 0.0,

@@ -80,14 +80,35 @@ class SimParams:
     # Высота ЦМ над дорогой [м]. Ноль выключает перенос нагрузки (LOS-581).
     com_height_m: float = 0.0
 
+    # Радиус качения [м] и суммарная инерция на колёсах [кг·м²].
+    # Нулевая инерция сохраняет прежнюю модель пробуксовки.
+    wheel_radius_m: float = 0.0
+    wheel_inertia_eq_kg_m2: float = 0.0
+
     def __post_init__(self) -> None:
-        self.validate_height()
+        self.validate_geometry()
 
     def validate_height(self) -> None:
         h = self.com_height_m
         if (isinstance(h, bool) or not isinstance(h, (int, float))
                 or not math.isfinite(h) or h < 0):
             raise ValueError("com_height_m должна быть конечной и неотрицательной")
+
+    def validate_geometry(self) -> None:
+        self.validate_height()
+        for name in ("wheel_radius_m", "wheel_inertia_eq_kg_m2"):
+            value = getattr(self, name)
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < 0):
+                raise ValueError(f"{name}: требуется конечное неотрицательное число")
+        if self.wheel_inertia_eq_kg_m2 > 0:
+            if not self.wheel_radius_m:
+                raise ValueError("При ненулевой инерции нужен wheel_radius_m > 0")
+            mass_eq = self.wheel_inertia_eq_kg_m2 / self.wheel_radius_m / self.wheel_radius_m
+            if not 0 < mass_eq < math.inf:
+                raise ValueError("Приведённая масса J/R² вне численного диапазона")
+            if not 0 < self.mass < math.inf or not 0 <= self.drag_coeff < math.inf:
+                raise ValueError("Вращение колёс требует mass > 0 и drag_coeff ≥ 0")
 
 
 def fitted_params_2026_07_18() -> SimParams:
