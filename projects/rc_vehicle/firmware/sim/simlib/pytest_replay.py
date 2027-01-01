@@ -14,16 +14,20 @@ from .four_wheel import Contact
 from .vehicle_model import FourWheelOutput, StepOutput, VehicleModel
 
 # Contact fields after the six force/geometry values are angular speed,
-# signed slip, accumulated phase, radius, remaining grip (N) and fraction.
+# signed slip, accumulated phase, radius, remaining grip (N), fraction and limit (N).
 WheelSample: TypeAlias = list[float | None]
+
+
+def grip_limit(c: Contact) -> float | None:
+    """Match the contact solver, including unloaded wheels and uncapped tires."""
+    limit = c.mu * c.normal if c.normal > 0 else 0.
+    return limit if math.isfinite(limit) else None
 
 
 def grip_margin(c: Contact) -> tuple[float | None, float | None]:
     """Radial headroom in the friction circle after both force components."""
-    if c.normal <= 0 or c.mu == 0:
-        return 0., 0.
-    limit = c.mu * c.normal
-    if not math.isfinite(limit):
+    limit = grip_limit(c)
+    if limit is None:
         return None, None
     if limit == 0:
         return 0., 0.
@@ -60,7 +64,7 @@ class Track:
                 self.phases[name] = phase
                 wheels[name] = [
                     c.patch.x, c.patch.y, c.patch.delta, c.fx, c.fy, c.normal,
-                    c.omega, c.kappa, phase, p.wheel_radius_m, *grip_margin(c),
+                    c.omega, c.kappa, phase, p.wheel_radius_m, *grip_margin(c), grip_limit(c),
                 ]
             self.last.append(wheels)
         if self.count % self.stride == 0:

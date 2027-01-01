@@ -46,6 +46,9 @@ th:first-child{text-align:left}
 .bar i{position:absolute;height:100%;background:#65dec9}
 .bar.slip:after{content:'';position:absolute;left:50%;height:100%;width:1px;background:#c1d3e2}
 .bar.slip i{background:#ffb454}
+.wheel svg{display:block;width:100%;max-height:168px;margin:4px auto}
+.wheel .limit{color:#6be3d3;margin-bottom:6px}
+#circle-key{display:block;margin:0 0 8px}
 </style>
 <main>
 <header><h1><b>RC</b> / Повтор тестов</h1><small id="status"></small></header>
@@ -58,6 +61,7 @@ th:first-child{text-align:left}
 </div>
 <canvas id="scene" aria-label="Машина, траектория и силы в осях кузова"></canvas>
 <div id="contacts" hidden>
+<small id="circle-key">Круги трения · контур — предел μFz, белая стрелка — сила в пятне контакта. Масштаб общий для всех колёс заезда.</small>
 <div id="spin"></div>
 <table id="values">
 <thead><tr><th>Колесо</th><th>Fx, Н</th><th>Fy, Н</th><th>Fxy, Н</th><th>Fz, Н</th></tr></thead>
@@ -104,12 +108,52 @@ function path(ctx,points,color,width=1,fill=false){
 }
 let preview,animation,frames,peak,duration,yaw=-.72,pitch=.65,drag,playing=false,start;
 const mode=el('mode'),normal=el('normal');
-let wheelPeak,normalPeak;
+let wheelPeak,normalPeak,circlePeak;
+function frictionCircle(card,name){
+  const svg=card.querySelector('svg');
+  const ring=svg.querySelector('.boundary');
+  const noGrip=svg.querySelector('.no-grip');
+  const components=svg.querySelector('.components');
+  const arrow=svg.querySelector('.arrow');
+  const caption=card.querySelector('.limit');
+  const value=caption.querySelector('span');
+  return (fx,fy,limit)=>{
+    // Wheel-local axes. Invert Fy only when converting to screen coordinates.
+    const x=fx/circlePeak*62,y=-fy/circlePeak*62;
+    const length=hypot(x,y);
+    noGrip.style.display=limit===0?'inline':'none';
+    const color=limit===0?'#ff837b':limit!==null && hypot(fx,fy)>=limit*(1-1e-9)
+      ?'#ffb454':'#6be3d3';
+    ring.setAttribute('r',limit===null?0:limit/circlePeak*62);
+    ring.setAttribute('stroke',color);
+    ring.setAttribute('fill',color);
+    components.setAttribute('d','M'+x+' 0 V'+y+' H0');
+    arrow.setAttribute('transform','rotate('+Math.atan2(y,x)*180/PI+')');
+    const tip=min(9,length*.55);
+    arrow.setAttribute('d',`M0 0 H${length} M${length-tip} ${-tip*.52} L${length} 0 L${length-tip} ${tip*.52}`);
+    caption.style.color=color;
+    value.textContent=limit===null?'Без лимита':fmt(limit)+' Н';
+    svg.setAttribute('aria-label',name+' · Fx '+fmt(fx)+' Н, Fy '+fmt(fy)+' Н, предел '+value.textContent);
+  };
+}
 function wheelCard(name){
   const card=document.createElement('div');
   card.className='wheel';
   card.innerHTML=`
     <div><span class="dial"></span><b></b><output></output></div>
+    <svg viewBox="-90 -78 180 156" role="img">
+      <circle class="boundary" r="0" fill-opacity=".09" stroke-width="2"/>
+      <path d="M-69 0H69 M0 -68V68" stroke="#58738e"/>
+      <g font-size="13" font-weight="600">
+        <text x="71" y="4" fill="#ffb454">Fx</text>
+        <text x="5" y="-65" fill="#cd9aff">Fy</text>
+      </g>
+      <path class="components" fill="none" stroke="#9bb6cb" stroke-dasharray="3 3"/>
+      <path class="arrow" fill="none" stroke="#f4faff" stroke-width="2.6" stroke-linejoin="round"/>
+      <circle r="2.6" fill="#f4faff"/>
+      <path class="no-grip" d="M-5 -5L5 5M-5 5L5 -5" stroke="#ff837b" stroke-width="2"/>
+    </svg>
+    <div class="limit"><small>Предел</small><span style="margin-left:auto"></span></div>
     <div><small>Пробуксовка κ</small><output></output></div>
     <div class="bar slip"><i></i></div>
     <div><small>Запас</small><output></output></div>
@@ -119,7 +163,9 @@ function wheelCard(name){
   const [rpm,slip,margin]=card.querySelectorAll('output');
   const [drift,headroom]=card.querySelectorAll('i');
   const dial=card.querySelector('.dial');
-  return ([,,,,,,omega,kappa,phase,,remaining,fraction])=>{
+  const updateCircle=frictionCircle(card,name);
+  return ([,,,fx,fy,,omega,kappa,phase,,remaining,fraction,limit])=>{
+    updateCircle(fx,fy,limit);
     dial.style.transform='rotate('+phase+'rad)';
     rpm.textContent=fmt(omega*30/PI,0)+' об/мин';
     slip.textContent=fmt(kappa*100,1)+' %';
@@ -340,12 +386,16 @@ test.onchange=()=>{
   el('controls').hidden=!frames.some(row=>row[12]);
   mode.selectedIndex=0;
   wheelPeak=normalPeak=.01;
+  circlePeak=0;
   for(const row of frames){
-    for(const [,,,X,Y,Z] of Object.values(row[12]||{})){
+    for(const sample of Object.values(row[12]||{})){
+      const [,,,X,Y,Z]=sample;
+      circlePeak=max(circlePeak,sample[12]??0,hypot(X,Y));
       wheelPeak=max(wheelPeak,hypot(X,Y));
       normalPeak=max(normalPeak,Z);
     }
   }
+  if(!circlePeak)circlePeak=1;
   seek.max=frames.length-1;
   el('status').textContent=run.status.toUpperCase()+'  /  '+frames.length+' кадр.';
   go(duration*.8);preview=true;
