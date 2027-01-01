@@ -91,7 +91,7 @@ class Ppm:
         if c.ppm_mode == "CURRENT_NOREV_BRAKE" and value:
             if value < 0:
                 return Request("brake", -value * brake_max, True)
-            return signed("forward", erpm > 0)
+            return signed("forward", erpm >= 0)
         if value == 0:
             if self.did_idle_once == 1 and not self.force_brake:
                 self.did_idle_once = 2

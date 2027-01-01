@@ -318,3 +318,13 @@ def test_ppm_reports_derating_before_current_loop():
     d.step(0.002, 0.5, omega, 0.00048)
     assert d.last.iq_requested == pytest.approx(decode(FAST, 1750) * 5)
     assert "erpm" in d.last.limits
+
+
+@pytest.mark.parametrize("brake_scale", [0, 1])
+def test_norev_launch_from_rest(brake_scale):
+    c = replace(FAST, ppm_mode="CURRENT_NOREV_BRAKE", brake_scale=brake_scale)
+    car = VehicleModel(WHEELS, vesc=c)
+    out = car.step(0.002, 1, 0)
+    assert car.vesc.last.iq_requested == 10
+    assert out.speed > 0
+    assert Ppm(c).update(2000, -1).amps == 5 * brake_scale
