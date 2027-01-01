@@ -92,6 +92,20 @@ test-backend: backend-install ## Run backend tests (TimescaleDB required)
 bench-firmware-test: ## Run bench-controller host tests
 	$(MAKE) -C projects/bench_controller/firmware test
 
+RC_SIM_DIR := projects/rc_vehicle/firmware/sim
+RC_SIM_PYTHON ?= python3
+RC_SIM_ENV := build/rc-sim/.venv
+
+$(RC_SIM_ENV)/.ready: $(RC_SIM_DIR)/pyproject.toml
+	@"$(RC_SIM_PYTHON)" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else "rc-sim requires Python 3.12+ (set RC_SIM_PYTHON)")'
+	@"$(RC_SIM_PYTHON)" -m venv $(RC_SIM_ENV)
+	@$(RC_SIM_ENV)/bin/python -m pip install -q -e "$(RC_SIM_DIR)[dev]"
+	@touch $@
+
+.PHONY: rc-sim-visualize
+rc-sim-visualize: $(RC_SIM_ENV)/.ready ## Run RC simulation demos and open the 3D replay (RC_SIM_OPEN=0 skips browser)
+	@$(RC_SIM_ENV)/bin/python $(RC_SIM_DIR)/visualize.py
+
 test-telemetry-cli: ## Run telemetry CLI tests
 	@bash scripts/backend.sh telemetry-cli
 
