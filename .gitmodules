@@ -1,0 +1,4 @@
+[submodule "projects/rc_vehicle/firmware/bldc"]
+	path = projects/rc_vehicle/firmware/bldc
+	url = https://github.com/DafeCpp/bldc.git
+	branch = release_7_00
